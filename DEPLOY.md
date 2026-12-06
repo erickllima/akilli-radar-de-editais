@@ -1,0 +1,5 @@
+# V1 — implantação
+Frontend estático: publicar index.html, app.js, style.css e logo.png juntos na pasta /radardeeditais/ do host atual. Supabase já provisionado, chave publishable apenas. Ajustar URL de site e redirecionamentos de Auth para o domínio real e configurar SMTP. Não há cobrança ativa: preços e contrato API Akilli Pay pendentes. Solicitações são registradas sem débito. Nunca use service_role no navegador.
+Primeira organização: Akilli Brasil; criar identidade via Auth com e-mail confirmado, preencher perfil e liberar assinatura interna via administrador. Não inserir senha padrão.
+Catálogo: apenas registros com evidência oficial, status open, prazo futuro e verificação. A ingestão diária deve usar conexão Supabase autorizada, deduplicar por source_key, registrar execução, atualizar retificações e fechar vencidos. Não publicar leads não verificados.
+Estratégico: avaliação humana sob solicitação nesta V1; funcionalidades de scoring, alertas e cobrança dependem de implementação posterior. Testar Auth, RLS entre duas contas, expiração e implantação antes de produção.

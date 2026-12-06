@@ -1,0 +1,2 @@
+# QA V1
+2026-12-06: carga inicial de 9 oportunidades. Teste transacional no Supabase com duas identidades sintéticas e rollback: trial, isolamento de perfil e assinatura, matching, expiração, ausência de permissão UPDATE em assinaturas: PASS. Nenhuma conta sintética persistida. Auditoria RLS: tabela ingestion_runs intencionalmente privada para assinantes. Pendentes: Auth real, SMTP, checkout, domínio final. Faturas são somente leitura para o cliente; emissão e confirmação exigem backend autorizado. Não há cobrança ativa.

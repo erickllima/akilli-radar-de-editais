@@ -37,7 +37,7 @@ b.rel='noopener noreferrer';
 b.setAttribute('aria-label','Solicitar contratação por WhatsApp: '+title);
 c.append(b);
 }else{
-const a=node('a',id==='essencial'?'Assinar Essencial':'Assinar Estratégico',(id==='estrategico'?'primary':'secondary')+' plan-subscribe');
+const a=node('a',id==='essencial'?'Assinar Essencial':'Assinar Estratégico',(id==='estrategico'?'secondary primary':'secondary')+' plan-subscribe');
 a.href=akilliPayLinks[id];
 a.target='_blank';
 a.rel='noopener noreferrer';

@@ -20,18 +20,26 @@ integral:['Desenvolvimento do projeto a partir da ideia','Redação, submissão 
 function drawPlans(target){for(const [index,[id,title,desc,tag]] of plans.entries()){
 const c=node('article',null,'plan'+(id==='estrategico'?' featured':'')+(index>1?' service-card':''));
 const top=node('div',null,'plan-top');top.append(node('small',tag,'plan-tag'),node('span',String(index+1).padStart(2,'0'),'plan-index'));c.append(top,node('h3',title),node('p',desc,'plan-description'));
+if(index<2){
 const price=node('div',null,'plan-price');
-const priceInfo={
-essencial:['R$ 200','por mês · teste grátis de 7 dias'],
-estrategico:['R$ 249','por mês'],
-submissao:['R$ 1.900','a partir de · + 0,5% de êxito'],
-redacao:['R$ 3.200','a partir de · + 1% de êxito'],
-redacao_completa:['R$ 4.900','a partir de · + 2% de êxito'],
-integral:['R$ 9.900','a partir de · + 4% de êxito']
-}[id];
-price.append(node('strong',priceInfo[0]),node('span',priceInfo[1]));c.append(price);
+const priceInfo=id==='essencial'?['R$ 200','por mês · teste grátis de 7 dias']:['R$ 249','por mês'];
+price.append(node('strong',priceInfo[0]),node('span',priceInfo[1]));
+c.append(price);
+}
 const features=node('ul',null,'plan-features');for(const text of planFeatures[id])features.append(node('li',text));c.append(features);
-const b=node('button',id==='essencial'?'Começar teste gratuito':id==='estrategico'?'Quero o Estratégico':'Solicitar contratação',id==='estrategico'?'primary':'secondary');b.dataset.plan=id;c.append(b);
+if(index>1){
+const b=node('a','Solicitar contratação','secondary service-cta');
+const message='Olá! Gostaria de solicitar uma proposta comercial da Akilli Advisory para o serviço: '+title+'.';
+b.href='https://wa.me/5581998988498?text='+encodeURIComponent(message);
+b.target='_blank';
+b.rel='noopener noreferrer';
+b.setAttribute('aria-label','Solicitar contratação por WhatsApp: '+title);
+c.append(b);
+}else{
+const b=node('button',id==='essencial'?'Começar teste gratuito':'Quero o Estratégico',id==='estrategico'?'primary':'secondary');
+b.dataset.plan=id;
+c.append(b);
+}
 const container=target==='plans'&&index>1?'servicePlans':target;$(container).append(c);
 }}
 drawPlans('plans');drawPlans('billingPlans');

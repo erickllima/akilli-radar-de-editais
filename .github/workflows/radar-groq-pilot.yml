@@ -1,0 +1,54 @@
+name: Radar Groq - piloto
+on:
+  push:
+    branches: ['feat/groq-ingestion']
+    paths: ['ingestion/**', '.github/workflows/radar-groq-pilot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: radar-groq-pilot
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s ingestion -p 'test_*.py' -v
+  validate:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GROQ_MODEL: openai/gpt-oss-120b
+      RADAR_TOKEN_BUDGET: '150000'
+      RADAR_MAX_PER_SOURCE: '3'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Check Groq secret
+        run: |
+          if [ -z "$GROQ_API_KEY" ]; then
+            echo "::error::Configure GROQ_API_KEY in repository Actions secrets."
+            exit 1
+          fi
+      - name: Dry run (no database writes)
+        run: python ingestion/radar.py
+      - name: Upload audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-groq-audit
+          path: |
+            radar-report.json
+            radar-executive.md
+          if-no-files-found: warn

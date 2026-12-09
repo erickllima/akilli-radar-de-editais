@@ -1,6 +1,6 @@
 import datetime as dt
 import unittest
-from radar import areas, host_ok, schema, parse_date, validate, Page, parse_html, evidence_passages, resolve_evidence, norm, grouped_schema, focused_passages, unpack_group, DeliveryQuota
+from radar import areas, host_ok, schema, parse_date, validate, Page, parse_html, evidence_passages, resolve_evidence, norm, grouped_schema, focused_passages, unpack_group, DeliveryQuota, normalize_storage_row, Store
 class RadarTests(unittest.TestCase):
     def test_interests(self):
         self.assertEqual(len(areas()),19)
@@ -68,6 +68,21 @@ class RadarTests(unittest.TestCase):
         self.assertEqual(quota.remaining,3)
         for i in range(3): quota.record()
         self.assertFalse(quota.allows())
+    def test_database_precision_mapping(self):
+        original={"deadline_precision":"datetime"}
+        self.assertEqual(normalize_storage_row(original)["deadline_precision"],"timestamp")
+        self.assertEqual(original["deadline_precision"],"datetime")
+        self.assertEqual(normalize_storage_row({"deadline_precision":"date"})["deadline_precision"],"date")
+    def test_stage_never_calls_publication(self):
+        from unittest.mock import Mock
+        store=Store.__new__(Store)
+        store.call=Mock(return_value={"url":"https://example.com/edital","status":"validated"})
+        candidate={"url":"https://example.com/edital"}
+        store.stage(candidate,{"deadline_precision":"datetime"},[{"field":"title","quote":"official"}])
+        path,method,body=store.call.call_args.args
+        self.assertEqual(path,"rpc/radar_stage_candidate")
+        self.assertEqual(method,"POST")
+        self.assertEqual(body["p_payload"]["deadline_precision"],"timestamp")
     def test_parser(self):
         p=Page();p.feed('<a href="/edital">Edital <b>01</b></a><script>ignore</script>')
         self.assertEqual(p.links,[("/edital","Edital  01")])

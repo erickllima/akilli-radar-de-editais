@@ -59,6 +59,16 @@ jobs:
         run: |
           sleep 61
           python ingestion/radar.py --manifest ingestion/qa-candidates.json
+      - name: QA staging (optional; no catalog publication)
+        if: success() && vars.RADAR_STAGE_ENABLED == 'true' && steps.preflight.outputs.ready == 'true'
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          test -n "$SUPABASE_SERVICE_ROLE_KEY" || { echo "::error::Missing staging credential"; exit 1; }
+          cp radar-report.json radar-dry-run-report.json
+          cp radar-executive.md radar-dry-run-executive.md
+          sleep 61
+          python ingestion/radar.py --stage --manifest ingestion/qa-candidates.json
       - name: Upload audit
         if: always() && steps.preflight.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
@@ -70,4 +80,6 @@ jobs:
             radar-qa-collect.json
             radar-qa-semantic.json
             radar-pending.json
+            radar-dry-run-report.json
+            radar-dry-run-executive.md
           if-no-files-found: warn

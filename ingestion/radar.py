@@ -401,18 +401,26 @@ class Store:
             rows+=page
             if len(page)<500: return rows
         raise ValueError("Catálogo excede limite de paginação")
-    def put(self,row):
-        rows=self.call("opportunities?on_conflict=source_key","POST",row,"resolution=merge-duplicates,return=representation")
-        if len(rows)!=1: raise RuntimeError("Upsert não confirmado")
-        found=self.call("opportunities?select=id,source_key,status,deadline,verified_at&source_key=eq."+urllib.parse.quote(row["source_key"],safe=""))
-        if len(found)!=1 or found[0]["id"]!=rows[0]["id"] or found[0]["status"]!="open": raise RuntimeError("Leitura após upsert falhou")
-    def close_expired(self):
-        # Date-only rows cannot be closed during the stated day.
-        cutoff=now().isoformat()
-        yesterday=dt.datetime.combine(now().astimezone(ZoneInfo("America/Recife")).date(),dt.time(),ZoneInfo("America/Recife")).isoformat()
-        q="opportunities?status=eq.open&or=(and(deadline_precision.eq.date,deadline.lt."+urllib.parse.quote(yesterday,safe="")+"),and(deadline_precision.eq.datetime,deadline.lt."+urllib.parse.quote(cutoff,safe="")+"))"
-        rows=self.call(q,"PATCH",{"status":"closed"},"return=representation")
-        return len(rows)
+    def remaining(self):
+        value=self.call("rpc/radar_daily_remaining","POST",{})
+        if not isinstance(value,int) or not 0<=value<=DAILY_NEW_LIMIT:
+            raise RuntimeError("Quota inválida retornada pelo banco")
+        return value
+    def pending(self):
+        rows=self.call("radar_ingestion_queue?select=candidate&status=eq.pending&order=first_seen_at.asc&limit=100")
+        return [r["candidate"] for r in rows]
+    def stage(self,candidate,row=None,evidence=None,reason=None):
+        if row is not None:
+            row=normalize_storage_row(row)
+        result=self.call("rpc/radar_stage_candidate","POST",{"p_candidate":candidate,"p_payload":row,"p_evidence":evidence or [],"p_reason":reason})
+        if not isinstance(result,dict) or result.get("url")!=candidate["url"] or result.get("status") not in ("pending","validated","approved","published","review"):
+            raise RuntimeError("Persistência na fila não confirmada")
+        return result
+def normalize_storage_row(row):
+    payload=dict(row)
+    if payload.get("deadline_precision")=="datetime":
+        payload["deadline_precision"]="timestamp"
+    return payload
 def collect_document(url, hosts, role):
     try:
         return document(url,hosts)
@@ -461,21 +469,23 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--manifest",default=str(ROOT/"ingestion/candidates.json"))
     parser.add_argument("--write",action="store_true")
+    parser.add_argument("--stage",action="store_true",help="Persistir somente na fila privada; nunca publicar")
     parser.add_argument("--pending-in",help="Arquivo de pendências de uma execução anterior (dry-run)")
     args=parser.parse_args()
     if args.write:
         parser.error("Persistência bloqueada nesta fase: seleção parcial de evidências requer homologação.")
     config=json.loads(Path(args.manifest).read_text())
     groq=Groq()
-    store=Store() if args.write else None
+    store=Store() if args.stage else None
     started=now(); catalog=store.catalog() if store else []
     run=None
     if store: run=store.call("ingestion_runs","POST",{"status":"running","started_at":started.isoformat()},"return=representation")[0]["id"]
-    report={"mode":"write" if store else "dry-run","sources":{},"inserted":0,"updated":0,"closed":0,"validated":0,"errors":0,"coverage":"pilot; not exhaustive"}
-    quota=DeliveryQuota()
+    report={"mode":"stage" if store else "dry-run","sources":{},"inserted":0,"updated":0,"closed":0,"validated":0,"errors":0,"coverage":"pilot; not exhaustive"}
+    quota=DeliveryQuota(DAILY_NEW_LIMIT-store.remaining() if store else 0)
     pending={}
-    report.update(daily_new_limit=DAILY_NEW_LIMIT,new_validated=0,pending_count=0)
+    report.update(daily_new_limit=DAILY_NEW_LIMIT,new_validated=0,pending_count=0,staged=0,stage_errors=0)
     candidates=[]
+    if store and config["sources"]: candidates.extend(store.pending())
     if args.pending_in:
         prior=json.loads(Path(args.pending_in).read_text())
         candidates.extend(prior["candidates"])
@@ -486,6 +496,11 @@ def main():
             pending[url]=dict(candidate,pending_reason=reason)
             source=report["sources"].setdefault(candidate["source"],{"discovered":0,"validated":0,"errors":[]})
             source["pending"]=source.get("pending",0)+1
+            if store:
+                try: store.stage(candidate,reason=reason)
+                except Exception as exc:
+                    report["stage_errors"]+=1
+                    source["errors"].append("Fila: "+str(exc)[:160])
     # Listing crawlers are discovery only; never feed a listing as a verified edital.
     for src in config["sources"]:
         result=report["sources"].setdefault(src["source"],{"discovered":0,"validated":0,"errors":[]})
@@ -531,29 +546,26 @@ def main():
                 defer(c,"limite de 15 novos por rodada")
                 continue
             if store:
-                store.put(row)
-                report["updated" if matches else "inserted"]+=1
-                if not matches: catalog.append(row)
+                saved=store.stage(c,row,x["evidence"],"Validação automática; aguarda revisão e aprovação")
+                if saved["status"]=="validated": report["staged"]+=1
+                elif saved["status"] in ("approved","published"):
+                    result["already_staged"]=result.get("already_staged",0)+1
+                else: raise RuntimeError("Registro não validado na fila")
             quota.record(existing=bool(matches))
             processed_keys.add(row["source_key"])
             report["new_validated"]+=int(not matches)
             pending.pop(c["url"],None)
             result["validated"]+=1; report["validated"]+=1
             result.setdefault("records",[]).append({"title":row["title"],"key":row["source_key"],"deadline":row["deadline"],"interests":row["interests"],"evidence":used,"field_evidence":x["evidence"],"sha256":hashlib.sha256(text.encode()).hexdigest()})
-        except Exception as e: result["errors"].append(c["url"]+" | "+type(e).__name__+": "+str(e)[:160])
-    if store:
-        try: report["closed"]=store.close_expired()
-        except Exception as e: report["errors"]+=1; report["close_error"]=type(e).__name__+": "+str(e)[:160]
+        except Exception as e:
+            result["errors"].append(c["url"]+" | "+type(e).__name__+": "+str(e)[:160])
+            if store: defer(c,"Requer nova validação: "+str(e)[:160])
     report["pending_count"]=len(pending)
     report["quota_remaining"]=quota.remaining
     Path("radar-pending.json").write_text(json.dumps({"candidates":list(pending.values())},ensure_ascii=False,indent=2))
     report["errors"]+=sum(len(s["errors"]) for s in report["sources"].values())
     report["tokens"]=groq.used; report["calls"]=groq.calls; report["failed_calls"]=groq.failed_calls; report["reserved_failed_tokens"]=groq.reserved_failed
-    report["status"]="completed_partial" # Coverage is deliberately pilot only.
-    if store:
-        store.call("ingestion_runs?id=eq."+run,"PATCH",{"status":report["status"],"completed_at":now().isoformat(),"source_report":report,"inserted_count":report["inserted"],"updated_count":report["updated"]},"return=representation")
-        audit=store.call("ingestion_runs?select=id,status,inserted_count,updated_count&id=eq."+run)
-        if len(audit)!=1: raise RuntimeError("Log não confirmado")
+    report["status"]="staged_partial" if store else "completed_partial" # Coverage is deliberately pilot only.
     # Detailed evidence stays in the audit artifact. Keep the executive request compact.
     compact={**report,"sources":{k:{a:b for a,b in v.items() if a not in ("extractions","records")} for k,v in report["sources"].items()}}
     try:
@@ -563,10 +575,14 @@ def main():
         executive="Reporte sem IA; consulte radar-report.json."
         report["executive_status"]="failed: "+str(exc)[:200]
     report["tokens"]=groq.used; report["calls"]=groq.calls; report["failed_calls"]=groq.failed_calls; report["reserved_failed_tokens"]=groq.reserved_failed
+    if store:
+        store.call("ingestion_runs?id=eq."+run,"PATCH",{"status":report["status"],"completed_at":now().isoformat(),"source_report":report,"inserted_count":0,"updated_count":0},"return=representation")
+        audit=store.call("ingestion_runs?select=id,status,inserted_count,updated_count&id=eq."+run)
+        if len(audit)!=1 or audit[0]["status"]!=report["status"]: raise RuntimeError("Log não confirmado")
     Path("radar-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
     Path("radar-executive.md").write_text(executive)
     print(json.dumps({**report,"sources":{k:{a:b for a,b in v.items() if a not in ("extractions","records")} for k,v in report["sources"].items()}},ensure_ascii=False))
     # For the controlled manifest, both real calls must pass; no green run with partial QA.
-    return int(report["validated"] != len(seen) or report["errors"] != 0) if not config["sources"] else int(not report["validated"])
+    return int(report["validated"] != len(seen) or report["errors"] != 0) if not config["sources"] else int(not report["validated"] or report["stage_errors"]>0)
 if __name__=="__main__":
     raise SystemExit(main())

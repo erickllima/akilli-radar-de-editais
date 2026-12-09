@@ -5,7 +5,7 @@ Branch isolada: feat/groq-ingestion. Não altera aplicação, scoring, assinatur
 ## Configuração
 1. Crie uma chave em https://console.groq.com/keys.
 2. GitHub → Settings → Secrets and variables → Actions → New repository secret: GROQ_API_KEY.
-3. O workflow radar-groq-pilot.yml executa testes sem segredos em pushes desta branch. O teste real é manual (workflow_dispatch). O GitHub só permite dispatch de workflows já presentes na branch padrão; antes do merge, é possível validar localmente com Python 3.12, pdftotext e GROQ_API_KEY no ambiente.
+3. O workflow radar-groq-pilot.yml executa testes em pushes desta branch e, se o secret GROQ_API_KEY estiver disponível, roda um dry-run sem escrita. Após criar o secret, faça um novo commit de QA em ingestion/ ou reexecute o workflow. O dispatch manual depende de o workflow existir na branch padrão. Também é possível validar localmente com Python 3.12, pdftotext e GROQ_API_KEY no ambiente.
 4. Rode python ingestion/radar.py. O modo padrão é dry-run; não acessa o banco. Os arquivos radar-report.json e radar-executive.md são gerados no diretório corrente.
 
 ## Limites e critérios de produção

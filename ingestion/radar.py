@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "openai/gpt-oss-120b"
+DAILY_NEW_LIMIT = 15
 UTC = dt.timezone.utc
 UFS = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split()
 TYPES = ["company", "startup", "ict", "osc", "cooperative", "public", "pf"]
@@ -442,10 +443,25 @@ def collect(candidate):
     combined="\n\n".join(documents)
     if not combined.strip(): raise ValueError("Documento vazio")
     return candidate,combined,used
+class DeliveryQuota:
+    """Limit new deliveries; updates and closures never consume this quota."""
+    def __init__(self, already_delivered=0):
+        self.delivered=max(0,already_delivered)
+    def allows(self, existing=False):
+        return existing or self.delivered<DAILY_NEW_LIMIT
+    def record(self, existing=False):
+        if not existing:
+            if not self.allows(): raise ValueError("Limite diário atingido")
+            self.delivered+=1
+    @property
+    def remaining(self):
+        return max(0,DAILY_NEW_LIMIT-self.delivered)
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--manifest",default=str(ROOT/"ingestion/candidates.json"))
     parser.add_argument("--write",action="store_true")
+    parser.add_argument("--pending-in",help="Arquivo de pendências de uma execução anterior (dry-run)")
     args=parser.parse_args()
     if args.write:
         parser.error("Persistência bloqueada nesta fase: seleção parcial de evidências requer homologação.")
@@ -456,8 +472,20 @@ def main():
     run=None
     if store: run=store.call("ingestion_runs","POST",{"status":"running","started_at":started.isoformat()},"return=representation")[0]["id"]
     report={"mode":"write" if store else "dry-run","sources":{},"inserted":0,"updated":0,"closed":0,"validated":0,"errors":0,"coverage":"pilot; not exhaustive"}
+    quota=DeliveryQuota()
+    pending={}
+    report.update(daily_new_limit=DAILY_NEW_LIMIT,new_validated=0,pending_count=0)
     candidates=[]
+    if args.pending_in:
+        prior=json.loads(Path(args.pending_in).read_text())
+        candidates.extend(prior["candidates"])
     for c in config["candidates"]: candidates.append(c)
+    def defer(candidate,reason):
+        url=candidate["url"]
+        if url not in pending:
+            pending[url]=dict(candidate,pending_reason=reason)
+            source=report["sources"].setdefault(candidate["source"],{"discovered":0,"validated":0,"errors":[]})
+            source["pending"]=source.get("pending",0)+1
     # Listing crawlers are discovery only; never feed a listing as a verified edital.
     for src in config["sources"]:
         result=report["sources"].setdefault(src["source"],{"discovered":0,"validated":0,"errors":[]})
@@ -469,14 +497,21 @@ def main():
                     found.append(u)
             result["discovered"]=len(found)
             cap=int(os.environ.get("RADAR_MAX_PER_SOURCE","5"))
-            if len(found)>cap: result["errors"].append("Limite piloto: "+str(len(found)-cap)+" candidatos pendentes")
-            for u in found[:cap]: candidates.append({k:src[k] for k in ("source","institution","hosts")} | {"url":u})
+            for i,u in enumerate(found):
+                candidate={k:src[k] for k in ("source","institution","hosts")} | {"url":u}
+                if i<cap: candidates.append(candidate)
+                else: defer(candidate,"limite piloto por fonte")
         except Exception as e: result["errors"].append(type(e).__name__+": "+str(e)[:600])
     seen=set()
+    processed_keys=set()
     for c in candidates:
         if c["url"] in seen: continue
         seen.add(c["url"])
         result=report["sources"].setdefault(c["source"],{"discovered":0,"validated":0,"errors":[]})
+        known=any(r["official_url"]==c["url"] for r in catalog)
+        if not quota.allows(existing=known):
+            defer(c,"limite de 15 novos por rodada")
+            continue
         try:
             c,text,used=collect(c)
             x=groq.extract(c,text)
@@ -489,16 +524,29 @@ def main():
             matches=[r for r in catalog if r["source_key"]==row["source_key"] or r["official_url"]==row["official_url"] or (norm(r["title"])==norm(row["title"]) and norm(r["institution"])==norm(row["institution"]))]
             if len(matches)>1: raise ValueError("Identidade duplicada: revisão necessária")
             if matches: row["source_key"]=matches[0]["source_key"]
+            if row["source_key"] in processed_keys:
+                result["duplicates"]=result.get("duplicates",0)+1
+                continue
+            if not quota.allows(existing=bool(matches)):
+                defer(c,"limite de 15 novos por rodada")
+                continue
             if store:
                 store.put(row)
                 report["updated" if matches else "inserted"]+=1
                 if not matches: catalog.append(row)
+            quota.record(existing=bool(matches))
+            processed_keys.add(row["source_key"])
+            report["new_validated"]+=int(not matches)
+            pending.pop(c["url"],None)
             result["validated"]+=1; report["validated"]+=1
             result.setdefault("records",[]).append({"title":row["title"],"key":row["source_key"],"deadline":row["deadline"],"interests":row["interests"],"evidence":used,"field_evidence":x["evidence"],"sha256":hashlib.sha256(text.encode()).hexdigest()})
         except Exception as e: result["errors"].append(c["url"]+" | "+type(e).__name__+": "+str(e)[:160])
     if store:
         try: report["closed"]=store.close_expired()
         except Exception as e: report["errors"]+=1; report["close_error"]=type(e).__name__+": "+str(e)[:160]
+    report["pending_count"]=len(pending)
+    report["quota_remaining"]=quota.remaining
+    Path("radar-pending.json").write_text(json.dumps({"candidates":list(pending.values())},ensure_ascii=False,indent=2))
     report["errors"]+=sum(len(s["errors"]) for s in report["sources"].values())
     report["tokens"]=groq.used; report["calls"]=groq.calls; report["failed_calls"]=groq.failed_calls; report["reserved_failed_tokens"]=groq.reserved_failed
     report["status"]="completed_partial" # Coverage is deliberately pilot only.

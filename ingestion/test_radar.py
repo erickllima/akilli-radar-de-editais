@@ -1,6 +1,6 @@
 import datetime as dt
 import unittest
-from radar import areas, host_ok, schema, parse_date, validate, Page, parse_html, evidence_passages, resolve_evidence, norm, grouped_schema, focused_passages, unpack_group
+from radar import areas, host_ok, schema, parse_date, validate, Page, parse_html, evidence_passages, resolve_evidence, norm, grouped_schema, focused_passages, unpack_group, DeliveryQuota
 class RadarTests(unittest.TestCase):
     def test_interests(self):
         self.assertEqual(len(areas()),19)
@@ -52,6 +52,22 @@ class RadarTests(unittest.TestCase):
         self.assertEqual(refs[0]["quote"],"Pessoas físicas maiores de 18 anos")
         self.assertEqual(issues,[])
         self.assertEqual(grouped_schema(["eligibility"])["required"],["eligibility"])
+    def test_delivery_quota(self):
+        quota=DeliveryQuota()
+        for i in range(15):
+            self.assertTrue(quota.allows())
+            quota.record()
+        self.assertEqual(quota.remaining,0)
+        self.assertFalse(quota.allows())
+        self.assertTrue(quota.allows(existing=True))
+        quota.record(existing=True)
+        self.assertEqual(quota.delivered,15)
+        with self.assertRaises(ValueError): quota.record()
+    def test_delivery_quota_remaining_same_day(self):
+        quota=DeliveryQuota(already_delivered=12)
+        self.assertEqual(quota.remaining,3)
+        for i in range(3): quota.record()
+        self.assertFalse(quota.allows())
     def test_parser(self):
         p=Page();p.feed('<a href="/edital">Edital <b>01</b></a><script>ignore</script>')
         self.assertEqual(p.links,[("/edital","Edital  01")])

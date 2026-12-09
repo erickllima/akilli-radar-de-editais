@@ -69,4 +69,5 @@ jobs:
             radar-executive.md
             radar-qa-collect.json
             radar-qa-semantic.json
+            radar-pending.json
           if-no-files-found: warn

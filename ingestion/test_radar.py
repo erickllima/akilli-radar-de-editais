@@ -1,6 +1,6 @@
 import datetime as dt
 import unittest
-from radar import areas, host_ok, schema, parse_date, validate, Page, parse_html
+from radar import areas, host_ok, schema, parse_date, validate, Page, parse_html, evidence_passages, resolve_evidence, norm
 class RadarTests(unittest.TestCase):
     def test_interests(self):
         self.assertEqual(len(areas()),19)
@@ -25,6 +25,17 @@ class RadarTests(unittest.TestCase):
         self.assertNotIn("outro edital",p.parts)
         self.assertNotIn("vencido",p.parts)
         self.assertEqual(p.links,[("/arquivo.pdf","edital")])
+    def test_evidence_is_exact_source(self):
+        original=("Texto oficial e condições. "*80)+"Inscrições até 18 de dezembro de 2026 às 18h."
+        passages=evidence_passages(original)
+        self.assertGreater(len(passages),1)
+        for p in passages.values():
+            self.assertIn(norm(p),norm(original))
+        ident=next(iter(passages))
+        self.assertEqual(resolve_evidence([{"field":"title","passage_id":ident}],passages)[0]["quote"],passages[ident])
+    def test_evidence_rejects_unknown_passage(self):
+        with self.assertRaisesRegex(ValueError,"Passagem inexistente"):
+            resolve_evidence([{"field":"deadline","passage_id":"P999"}],{"P001":"Texto oficial"})
     def test_parser(self):
         p=Page();p.feed('<a href="/edital">Edital <b>01</b></a><script>ignore</script>')
         self.assertEqual(p.links,[("/edital","Edital  01")])

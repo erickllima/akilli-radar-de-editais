@@ -1,6 +1,6 @@
 import datetime as dt
 import unittest
-from radar import areas, host_ok, schema, parse_date, validate, Page, parse_html, evidence_passages, resolve_evidence, norm
+from radar import areas, host_ok, schema, parse_date, validate, Page, parse_html, evidence_passages, resolve_evidence, norm, grouped_schema, focused_passages, unpack_group
 class RadarTests(unittest.TestCase):
     def test_interests(self):
         self.assertEqual(len(areas()),19)
@@ -36,6 +36,22 @@ class RadarTests(unittest.TestCase):
     def test_evidence_rejects_unknown_passage(self):
         with self.assertRaisesRegex(ValueError,"Passagem inexistente"):
             resolve_evidence([{"field":"deadline","passage_id":"P999"}],{"P001":"Texto oficial"})
+    def test_eligibility_selector_reaches_middle(self):
+        original=("texto genérico de navegação e regulamento. "*1800)+" Podem ser proponentes Pessoas Físicas maiores de 18 anos. "+("outro texto genérico. "*1800)
+        passages=focused_passages(original,"elig")
+        self.assertTrue(any("Podem ser proponentes" in p for p in passages.values()))
+        for p in passages.values(): self.assertIn(norm(p),norm(original))
+    def test_group_missing_evidence_is_null(self):
+        data={"identity":{"value":"IV Bolsa","passage_ids":[]}}
+        values,refs,issues=unpack_group(data,["identity"],{"P001":"IV Bolsa"})
+        self.assertIsNone(values["identity"])
+        self.assertEqual(issues,["identity"])
+    def test_group_uses_exact_reference(self):
+        values,refs,issues=unpack_group({"eligibility":{"value":"PF","passage_ids":["P001"]}},["eligibility"],{"P001":"Pessoas físicas maiores de 18 anos"})
+        self.assertEqual(values["eligibility"],"PF")
+        self.assertEqual(refs[0]["quote"],"Pessoas físicas maiores de 18 anos")
+        self.assertEqual(issues,[])
+        self.assertEqual(grouped_schema(["eligibility"])["required"],["eligibility"])
     def test_parser(self):
         p=Page();p.feed('<a href="/edital">Edital <b>01</b></a><script>ignore</script>')
         self.assertEqual(p.links,[("/edital","Edital  01")])

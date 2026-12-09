@@ -54,7 +54,7 @@ jobs:
         id: semantic
         if: '!cancelled() && steps.preflight.outputs.ready == ''true'''
         run: python ingestion/qa.py semantic
-      - name: QA integration (two official calls; no database writes)
+      - name: QA integration (two official notices; grouped extraction; no database writes)
         if: '!cancelled() && steps.collect.outcome == ''success'' && steps.semantic.outcome == ''success'''
         run: |
           sleep 61

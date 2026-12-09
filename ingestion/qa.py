@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-from radar import Groq, collect, norm, now, parse_date
+from radar import Groq, collect, norm, now, parse_date, validate
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("mode",choices=["collect","semantic"])
@@ -32,6 +32,8 @@ def main():
     model=Groq()
     x=model.extract({"institution":"Instituição fictícia de QA"},fixture)
     checks={"decision":x.get("decision")=="open",
+            "eligibility":bool(x.get("eligibility")),
+            "evidence":all(any(r["field"]==k for r in x["evidence"]) for k in ("decision","identity","theme","resource_type","deadline","eligibility")),
             "identity":bool(x.get("identity")),
             "theme":bool(x.get("theme")),
             "resource_type":bool(x.get("resource_type")),

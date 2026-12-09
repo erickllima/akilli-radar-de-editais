@@ -47,6 +47,23 @@
         "gov.br",
         "funarte.gov.br"
       ],
+      "url": "https://www.gov.br/funarte/pt-br/fomento/chamadas-2026/xviii-selecao-funarte-marc-ferrez-de-fotografia"
+    },
+    {
+      "source": "finep",
+      "institution": "Finep",
+      "hosts": [
+        "finep.gov.br"
+      ],
+      "url": "https://www.finep.gov.br/l/1057230"
+    },
+    {
+      "source": "funarte",
+      "institution": "Funarte",
+      "hosts": [
+        "gov.br",
+        "funarte.gov.br"
+      ],
       "url": "https://www.gov.br/funarte/pt-br/fomento/chamadas-2026/programa-funarte-aberta/programa-funarte-aberta-2026-2013-ocupacao-dos-espacos-culturais-da-funarte-complexo-funarte-sao-paulo"
     }
   ]

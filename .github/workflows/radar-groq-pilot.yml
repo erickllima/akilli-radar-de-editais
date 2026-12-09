@@ -1,4 +1,5 @@
 name: Radar Groq - piloto
+# QA: primeira execução após configuração da credencial.
 on:
   push:
     branches: ['feat/groq-ingestion']

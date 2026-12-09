@@ -1,6 +1,6 @@
 import datetime as dt
 import unittest
-from radar import areas, host_ok, schema, parse_date, validate, Page
+from radar import areas, host_ok, schema, parse_date, validate, Page, parse_html
 class RadarTests(unittest.TestCase):
     def test_interests(self):
         self.assertEqual(len(areas()),19)
@@ -19,6 +19,12 @@ class RadarTests(unittest.TestCase):
     def test_reject_uncertain(self):
         with self.assertRaisesRegex(ValueError,"Não comprovadamente aberto"):
             validate({"decision":"uncertain"},{}, "",dt.datetime.now(dt.timezone.utc))
+    def test_plone_content_without_menu(self):
+        p=parse_html('<nav>outro edital</nav><div id="content-core"><div>Regulamento</div><a href="/arquivo.pdf">edital</a></div><footer>vencido</footer>')
+        self.assertIn("Regulamento",p.parts)
+        self.assertNotIn("outro edital",p.parts)
+        self.assertNotIn("vencido",p.parts)
+        self.assertEqual(p.links,[("/arquivo.pdf","edital")])
     def test_parser(self):
         p=Page();p.feed('<a href="/edital">Edital <b>01</b></a><script>ignore</script>')
         self.assertEqual(p.links,[("/edital","Edital  01")])

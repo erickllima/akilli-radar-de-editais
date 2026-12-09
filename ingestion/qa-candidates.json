@@ -1,0 +1,31 @@
+{
+  "sources": [],
+  "candidates": [
+    {
+      "source": "funarte",
+      "institution": "Funarte",
+      "hosts": [
+        "gov.br",
+        "funarte.gov.br"
+      ],
+      "url": "https://www.gov.br/funarte/pt-br/fomento/chamadas-2026/xviii-selecao-funarte-marc-ferrez-de-fotografia/xviii-selecao-funarte-marc-ferrez-de-fotografia",
+      "required_documents": [
+        "https://www.gov.br/funarte/pt-br/editais/2026/xviii-selecao-funarte-marc-ferrez-de-fotografia/Edital_MarcFerrez_final.pdf"
+      ],
+      "expected_title": "XVIII Seleção Funarte Marc Ferrez de Fotografia"
+    },
+    {
+      "source": "funarte",
+      "institution": "Funarte",
+      "hosts": [
+        "gov.br",
+        "funarte.gov.br"
+      ],
+      "url": "https://www.gov.br/funarte/pt-br/fomento/chamadas-2026/programa-funarte-memoria-das-artes/iv-bolsa-funarte-de-estimulo-a-conservacao-fotografica-solange-zuniga",
+      "required_documents": [
+        "https://www.gov.br/funarte/pt-br/editais/2026/programa-funarte-memoria-das-artes/iv-bolsa-funarte-de-estimulo-a-conservacao-fotografica-solange-zuniga/Edital_BolsaSolangeZuniga_final.pdf"
+      ],
+      "expected_title": "IV Bolsa Funarte de Estímulo à Conservação Fotográfica Solange Zúñiga"
+    }
+  ]
+}

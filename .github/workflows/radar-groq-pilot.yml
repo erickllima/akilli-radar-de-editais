@@ -46,9 +46,19 @@ jobs:
       - name: Install PDF extractor
         if: steps.preflight.outputs.ready == 'true'
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
-      - name: Dry run (no database writes)
+      - name: QA collection (official documents)
+        id: collect
         if: steps.preflight.outputs.ready == 'true'
-        run: python ingestion/radar.py
+        run: python ingestion/qa.py collect
+      - name: QA semantic (synthetic fixture)
+        id: semantic
+        if: '!cancelled() && steps.preflight.outputs.ready == ''true'''
+        run: python ingestion/qa.py semantic
+      - name: QA integration (two official calls; no database writes)
+        if: '!cancelled() && steps.collect.outcome == ''success'' && steps.semantic.outcome == ''success'''
+        run: |
+          sleep 61
+          python ingestion/radar.py --manifest ingestion/qa-candidates.json
       - name: Upload audit
         if: always() && steps.preflight.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
@@ -57,4 +67,6 @@ jobs:
           path: |
             radar-report.json
             radar-executive.md
+            radar-qa-collect.json
+            radar-qa-semantic.json
           if-no-files-found: warn

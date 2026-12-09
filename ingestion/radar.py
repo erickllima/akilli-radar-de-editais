@@ -287,8 +287,13 @@ class Store:
         q="opportunities?status=eq.open&or=(and(deadline_precision.eq.date,deadline.lt."+urllib.parse.quote(yesterday,safe="")+"),and(deadline_precision.eq.datetime,deadline.lt."+urllib.parse.quote(cutoff,safe="")+"))"
         rows=self.call(q,"PATCH",{"status":"closed"},"return=representation")
         return len(rows)
+def collect_document(url, hosts, role):
+    try:
+        return document(url,hosts)
+    except Exception as exc:
+        raise RuntimeError(role+" | "+url+" | "+str(exc)) from exc
 def collect(candidate):
-    final,text,links=document(candidate["url"],candidate["hosts"])
+    final,text,links=collect_document(candidate["url"],candidate["hosts"],"Página oficial")
     candidate=dict(candidate,url=final)
     documents=[text]; used=[final]
     application_links=[]
@@ -298,14 +303,14 @@ def collect(candidate):
     if len(application_links)==1:
         candidate["application_link"]=application_links[0]
     for url in candidate.get("required_documents",[]):
-        u,t,_=document(url,candidate["hosts"])
-        if not t.strip(): raise ValueError("Regulamento obrigatório sem texto")
+        u,t,_=collect_document(url,candidate["hosts"],"Regulamento obrigatório")
+        if not t.strip(): raise ValueError("Regulamento obrigatório sem texto: "+url)
         if u not in used: used.append(u); documents.append(t)
     # Follow every official regulation/retification attachment on this detail page.
     for url,label in links:
         if url in used or not host_ok(url,candidate["hosts"]): continue
         if re.search(r"edital|regulamento|retifica|adendo|errata|prorroga",label,re.I) and (".pdf" in url.lower() or "/@@download/" in url):
-            u,t,_=document(url,candidate["hosts"]); used.append(u)
+            u,t,_=collect_document(url,candidate["hosts"],"Anexo oficial"); used.append(u)
             if not t.strip(): raise ValueError("PDF sem texto; requer revisão")
             documents.append(t)
             if len(used)>12: raise ValueError("Muitos anexos; revisão necessária")
@@ -341,7 +346,7 @@ def main():
             cap=int(os.environ.get("RADAR_MAX_PER_SOURCE","5"))
             if len(found)>cap: result["errors"].append("Limite piloto: "+str(len(found)-cap)+" candidatos pendentes")
             for u in found[:cap]: candidates.append({k:src[k] for k in ("source","institution","hosts")} | {"url":u})
-        except Exception as e: result["errors"].append(type(e).__name__+": "+str(e)[:160])
+        except Exception as e: result["errors"].append(type(e).__name__+": "+str(e)[:600])
     seen=set()
     for c in candidates:
         if c["url"] in seen: continue

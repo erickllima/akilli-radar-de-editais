@@ -235,7 +235,21 @@ class Groq:
         self.last_call=time.monotonic()
         self.calls+=1
         try:
-            raw,_,_=request("https://api.groq.com/openai/v1/chat/completions",payload=body,headers={"Authorization":"Bearer "+self.key,"Content-Type":"application/json"},hosts=["api.groq.com"],retries=1)
+            for attempt in range(3):
+                try:
+                    raw,_,_=request("https://api.groq.com/openai/v1/chat/completions",payload=body,headers={"Authorization":"Bearer "+self.key,"Content-Type":"application/json"},hosts=["api.groq.com"],retries=1)
+                    break
+                except RuntimeError as exc:
+                    retryable = "json_validate_failed" in str(exc) or any(str(exc).startswith("HTTP "+str(code)) for code in (429,500,502,503,504))
+                    if not retryable or attempt==2:
+                        raise
+                    self.failed_calls+=1
+                    self.reserved_failed+=reserve
+                    if self.used+self.reserved_failed+reserve>self.budget:
+                        raise ValueError("Orçamento de tokens esgotado na retentativa") from exc
+                    time.sleep(61*(attempt+1))
+                    self.last_call=time.monotonic()
+                    self.calls+=1
             out=json.loads(raw)
         except Exception:
             self.failed_calls+=1

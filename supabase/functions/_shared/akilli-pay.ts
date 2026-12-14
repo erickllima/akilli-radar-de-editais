@@ -21,10 +21,15 @@ export async function createCheckout(plan:Plan, reference:string) {
   if (!Number.isSafeInteger(data.id) || data.id <= 0 || url.origin !== "https://pagamentos.akillibrasil.com" || url.pathname !== "/aderir.php" || !url.searchParams.get("t")) throw new Error("invalid_checkout_response");
   return {id:data.id,checkout_url:url.href,state:data.state};
 }
-export async function getStatus(id:number, reference:string) {
+export async function getStatusById(id:number) {
   if (!Number.isSafeInteger(id)||id<=0) throw new Error("invalid_id");
   const data = await request("GET",id);
   const sub = data.subscription;
-  if (!sub || sub.id !== id || sub.external_reference !== reference || typeof sub.access_granted !== "boolean") throw new Error("subscription_mismatch");
+  if (!sub || sub.id !== id || typeof sub.access_granted !== "boolean") throw new Error("subscription_mismatch");
+  return sub;
+}
+export async function getStatus(id:number, reference:string) {
+  const sub = await getStatusById(id);
+  if (sub.external_reference !== reference) throw new Error("subscription_mismatch");
   return sub;
 }

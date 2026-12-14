@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#202832"><title>Administração — Akilli Radar</title>
+<link rel="stylesheet" href="./admin.css"></head>
+<body>
+<header><a class="brand" href="./"><img src="./logo.png" alt="Akilli Brasil"><span>RADAR DE EDITAIS <b>ADMIN</b></span></a><a class="back" href="./">← Voltar ao Radar</a></header>
+<main>
+<section id="loginBox" class="login-card"><span class="eyebrow">ACESSO RESTRITO</span><h1>Administração do Radar</h1><p>Use uma conta autorizada para acessar assinaturas, catálogo e vouchers.</p>
+<form id="loginForm"><label>E-mail<input name="email" type="email" required autocomplete="email"></label><label>Senha<input name="password" type="password" required autocomplete="current-password"></label><button>Entrar</button><p id="loginMsg"></p></form></section>
+<div id="adminApp" hidden>
+<div class="admin-head"><div><span class="eyebrow">PAINEL ADMINISTRATIVO</span><h1>Operação do Radar</h1><p id="adminIdentity"></p></div><button id="logout" class="ghost">Sair</button></div>
+<div id="metrics" class="metrics"></div>
+<nav class="tabs" aria-label="Áreas administrativas"><button data-tab="subscriptions" aria-pressed="true">Assinaturas</button><button data-tab="catalog">Catálogo completo</button><button data-tab="vouchers">Vouchers</button></nav>
+
+<section id="subscriptions" class="panel">
+<div class="panel-head"><div><h2>Assinaturas e usuários</h2><p>Contas, plano, estado financeiro e vínculo com Akilli Pay.</p></div><button id="refreshSubscriptions" class="ghost">Atualizar</button></div>
+<div class="toolbar"><input id="subscriptionSearch" type="search" placeholder="Buscar por e-mail, nome ou organização"></div>
+<div class="table-wrap"><table><thead><tr><th>Usuário</th><th>Plano</th><th>Status</th><th>Pagamento</th><th>Acesso</th><th>Ações</th></tr></thead><tbody id="subscriptionRows"></tbody></table></div>
+</section>
+
+<section id="catalog" class="panel" hidden>
+<div class="panel-head"><div><h2>Catálogo completo</h2><p>Inclui candidatos coletados, rejeitados, em revisão e oportunidades publicadas.</p></div><button id="refreshCatalog" class="ghost">Atualizar</button></div>
+<div class="catalog-summary" id="catalogSummary"></div>
+<div class="subtabs"><button data-catalog="queue" aria-pressed="true">Coletados</button><button data-catalog="published">Publicados</button></div>
+<div class="toolbar"><input id="catalogSearch" type="search" placeholder="Buscar título, instituição, URL ou motivo"><select id="catalogStatus"><option value="">Todos os status</option><option>pending</option><option>review</option><option>validated</option><option>approved</option><option>rejected</option><option>published</option><option>open</option><option>closed</option><option>suspended</option></select></div>
+<div id="catalogList" class="cards"></div>
+</section>
+
+<section id="vouchers" class="panel" hidden>
+<div class="panel-head"><div><h2>Vouchers de desconto</h2><p>O voucher define o valor recorrente da nova assinatura criada no Akilli Pay.</p></div><button id="refreshVouchers" class="ghost">Atualizar</button></div>
+<form id="voucherForm" class="form-grid voucher-form">
+<label>Código<input name="code" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" required placeholder="INTEGRARR15"></label>
+<label>Descrição<input name="description" maxlength="1000" placeholder="15% para membros IntegraRR"></label>
+<label>Tipo<select name="discount_type"><option value="percent">Percentual (%)</option><option value="fixed">Valor fixo (R$)</option></select></label>
+<label>Desconto<input name="discount_value" type="number" min="0.01" step="0.01" required></label>
+<fieldset><legend>Planos</legend><label><input type="checkbox" name="plans" value="essencial" checked> Essencial</label><label><input type="checkbox" name="plans" value="estrategico" checked> Estratégico</label></fieldset>
+<label>Limite de usos<input name="max_redemptions" type="number" min="1" placeholder="Sem limite"></label>
+<label>Início<input name="starts_at" type="datetime-local"></label>
+<label>Expiração<input name="expires_at" type="datetime-local"></label>
+<label class="check"><input name="active" type="checkbox" checked> Ativo</label>
+<div class="form-action"><button>Criar voucher</button></div>
+<p class="hint">Desconto percentual máximo: 99%. Para cortesia de 100%, use o voucher nativo do Akilli Pay.</p>
+</form>
+<div id="voucherList" class="cards"></div>
+</section>
+</div>
+</main>
+
+<dialog id="subscriptionDialog"><form method="dialog" id="subscriptionForm"><button class="close" value="cancel">×</button><h2>Gerir assinatura local</h2><input type="hidden" name="user_id"><p id="subscriptionDialogUser"></p>
+<label>Plano<select name="plan"><option value="essencial">Essencial</option><option value="estrategico">Estratégico</option></select></label>
+<label>Status<select name="status"><option value="trial">Trial</option><option value="active">Ativo</option><option value="pending">Pendente</option><option value="expired">Expirado</option><option value="cancelled">Cancelado</option></select></label>
+<label>Acesso até<input name="access_until" type="datetime-local"></label>
+<div class="dialog-actions"><button value="cancel" class="ghost">Cancelar</button><button id="saveSubscription" value="default">Salvar</button></div></form></dialog>
+
+<dialog id="candidateDialog"><form method="dialog" id="candidateForm"><button class="close" value="cancel">×</button><h2>Revisar e publicar candidato</h2><input type="hidden" name="url">
+<div class="form-grid">
+<label>Título<input name="title" required></label><label>Instituição<input name="institution" required></label>
+<label>Tema<input name="theme" required></label><label>Tipo de recurso<input name="resource_type" required placeholder="Subvenção, programa, contratação pública..."></label>
+<label class="wide">Interesses, separados por vírgula<input name="interests" required></label>
+<label>Prazo<input name="deadline" type="datetime-local" required></label><label>Abertura<input name="opens_at" type="datetime-local"></label>
+<label class="wide">URL oficial<input name="official_url" type="url" required></label><label class="wide">URL de inscrição<input name="application_url" type="url"></label>
+<label>Valor (R$)<input name="amount" type="number" min="0" step="0.01"></label><label>Escopo do valor<input name="amount_scope"></label>
+<label class="wide">Resumo<textarea name="summary"></textarea></label><label class="wide">Elegibilidade<textarea name="eligibility"></textarea></label>
+<label class="wide">Abrangência<input name="geography"></label><label>Escopo territorial<select name="territorial_scope"><option value="unknown">A confirmar</option><option value="national">Nacional</option><option value="state">Estadual</option><option value="municipal">Municipal</option><option value="regional">Regional</option><option value="international">Internacional</option></select></label>
+<label>UFs elegíveis<input name="eligible_states" placeholder="PE, PB"></label><label class="wide">Municípios elegíveis<input name="eligible_municipalities" placeholder="Jaboatão dos Guararapes/PE"></label>
+<label class="wide">Source key<input name="source_key"></label><label class="wide">URL de evidência<input name="evidence_url" type="url"></label>
+<label class="wide">Notas administrativas<textarea name="notes"></textarea></label>
+</div><div class="dialog-actions"><button value="cancel" class="ghost">Cancelar</button><button id="publishCandidate" value="default">Publicar no Radar</button></div></form></dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="./admin.js"></script></body></html>

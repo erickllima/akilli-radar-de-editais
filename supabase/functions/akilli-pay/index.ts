@@ -13,8 +13,7 @@ async function digest(value:string){
  return [...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,"0")).join("");
 }
 function activeSubscription(s:any){
- return (s?.status==="active" && (!s.access_until || Date.parse(s.access_until)>Date.now()))
-   || (s?.status==="trial" && s.access_until && Date.parse(s.access_until)>Date.now());
+ return s?.status==="active" && (!s.access_until || Date.parse(s.access_until)>Date.now());
 }
 function invoiceStatus(s:any){
  const raw=String(s?.latest_invoice?.status||s?.invoice_status||"pending");

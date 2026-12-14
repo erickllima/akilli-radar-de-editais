@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#202832"><meta name="akilli-radar-build" content="20261214-1950-trial"><title>Administração — Akilli Radar</title>
-<link rel="stylesheet" href="./admin.css?v=20261214-1950-trial"></head>
+<meta name="theme-color" content="#202832"><meta name="akilli-radar-build" content="20261214-2007-master"><title>Administração — Akilli Radar</title>
+<link rel="stylesheet" href="./admin.css?v=20261214-2007-master"></head>
 <body>
 <header><a class="brand" href="./"><img src="./logo.png" alt="Akilli Brasil"><span>RADAR DE EDITAIS <b>ADMIN</b></span></a><a class="back" href="./">← Voltar ao Radar</a></header>
 <main>
 <section id="loginBox" class="login-card"><span class="eyebrow">ACESSO RESTRITO</span><h1>Administração do Radar</h1><p>Use uma conta autorizada para acessar assinaturas, catálogo e vouchers.</p>
-<form id="loginForm"><label>E-mail<input name="email" type="email" required autocomplete="email"></label><label>Senha<input name="password" type="password" required autocomplete="current-password"></label><button>Entrar</button><p id="loginMsg"></p></form></section>
+<form id="loginForm"><label>E-mail<input name="email" type="email" required autocomplete="email"></label><label>Senha<input name="password" type="password" required autocomplete="current-password"></label><button id="loginButton">Entrar</button><p id="loginMsg" class="login-message" role="status"></p><div id="masterActivation" class="master-activation" hidden><p>Primeiro acesso da conta Master? Defina a senha acima e ative a conta. Você receberá um e-mail de confirmação.</p><button id="activateMaster" type="button" class="ghost">Ativar conta Master</button></div></form></section>
 <div id="adminApp" hidden>
 <div class="admin-head"><div><span class="eyebrow">PAINEL ADMINISTRATIVO</span><h1>Operação do Radar</h1><p id="adminIdentity"></p></div><button id="logout" class="ghost">Sair</button></div>
 <div id="metrics" class="metrics"></div>
@@ -67,4 +67,4 @@
 <label class="wide">Notas administrativas<textarea name="notes"></textarea></label>
 </div><div class="dialog-actions"><button value="cancel" class="ghost">Cancelar</button><button id="publishCandidate" value="default">Publicar no Radar</button></div></form></dialog>
 <div id="toast" role="status"></div>
-<script type="module" src="./admin.js?v=20261214-1950-trial"></script></body></html>
+<script type="module" src="./admin.js?v=20261214-2007-master"></script></body></html>

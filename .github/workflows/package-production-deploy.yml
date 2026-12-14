@@ -9,6 +9,9 @@ on:
       - app.js
       - style.css
       - logo.png
+      - admin.html
+      - admin.js
+      - admin.css
       - .github/workflows/package-production-deploy.yml
 
 permissions:
@@ -25,6 +28,9 @@ jobs:
           test -f app.js
           test -f style.css
           test -f logo.png
+          test -f admin.html
+          test -f admin.js
+          test -f admin.css
       - uses: actions/upload-artifact@v4
         with:
           name: akilli-radar-site-deploy
@@ -33,5 +39,8 @@ jobs:
             app.js
             style.css
             logo.png
+            admin.html
+            admin.js
+            admin.css
           if-no-files-found: error
           retention-days: 7

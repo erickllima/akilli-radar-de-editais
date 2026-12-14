@@ -3,28 +3,34 @@ const db=createClient('https://rsikhxobeadkersjrzlg.supabase.co','sb_publishable
 const AUTH_REDIRECT=location.origin==='https://akillibrasil.com'?'https://akillibrasil.com/radardeeditais/':'https://akilli-radar-de-editais.vercel.app/';
 const areas=['Software e SaaS','IA, dados e automação','Transformação digital e GovTech','Cibersegurança e IoT','Pesquisa, ciência e P&D','Startups e empreendedorismo','Impacto social e inclusão','Educação','Cultura e economia criativa','Comunicação e audiovisual','Meio ambiente e clima','Agro, alimentos e GeoTech','Saúde e biotecnologia','Energia e indústria','Mobilidade e cidades','Esporte','Turismo','Desenvolvimento territorial','Outros'];
 const plans=[['essencial','Radar Essencial','Editais personalizados conforme seus interesses, prazos e links oficiais.','7 dias grátis'],['estrategico','Radar Estratégico','O Essencial com score de aderência, leitura preliminar de elegibilidade e priorização.','Mais inteligência'],['submissao','Submissão e acompanhamento','Para proposta pronta: envio e acompanhamento até o resultado.','Sob demanda'],['redacao','Redação de proposta','Para projeto definido e documentado: redação aderente ao edital.','Sob demanda'],['redacao_completa','Redação, submissão e acompanhamento','Para projeto pronto: elaboração da candidatura e condução do processo.','Sob demanda'],['integral','Desenvolvimento, submissão e acompanhamento','Da ideia conceitual ao projeto, proposta, submissão e resultado.','Sob demanda']];
-/** Cada clique gera checkout novo; links de adesão são individuais e de uso único. */
+/** Checkout seguro: apenas usuários autenticados chamam a Edge Function do Supabase. */
 async function iniciarCheckoutRadar(plano, botao) {
+  if(!user) {
+    sessionStorage.setItem('radar-checkout-pending',plano);
+    $('auth').showModal();
+    return;
+  }
   if(botao.dataset.loading === 'true') return;
   const original = botao.textContent;
   botao.dataset.loading = 'true';
   botao.textContent = 'Criando checkout…';
   botao.setAttribute('aria-disabled', 'true');
   try {
-    const response = await fetch('./api/create-checkout.php', {
-      method: 'POST',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: {'Content-Type':'application/json','Accept':'application/json'},
-      body: JSON.stringify({plan: plano})
+    const { data, error } = await db.functions.invoke('radar-create-checkout', {
+      body: { plan: plano }
     });
-    const data = await response.json().catch(()=>({}));
-    if(!response.ok || data.ok !== true || !data.checkout_url) {
-      throw new Error(data.message || 'Não foi possível criar o checkout. Tente novamente.');
+    if(error || data?.ok !== true || typeof data?.checkout_url !== 'string') {
+      let message = data?.message || 'Não foi possível criar o checkout. Tente novamente.';
+      if(error?.context && typeof error.context.json === 'function') {
+        try { const details = await error.context.json(); message = details?.message || message; } catch {}
+      }
+      throw new Error(message);
     }
     const checkout = new URL(data.checkout_url);
-    if(checkout.origin !== 'https://pagamentos.akillibrasil.com' || checkout.pathname !== '/aderir.php') {
-      throw new Error('Resposta de checkout inválida.');
+    if(checkout.origin !== 'https://pagamentos.akillibrasil.com'
+       || checkout.pathname !== '/aderir.php'
+       || !/^[0-9a-f]{64}$/i.test(checkout.searchParams.get('t') || '')) {
+      throw new Error('Link de checkout inválido.');
     }
     location.assign(checkout.href);
   } catch(error) {
@@ -70,6 +76,7 @@ c.append(b);
 }else{
 const a=node('a',id==='essencial'?'Assinar Essencial':'Assinar Estratégico',(id==='estrategico'?'secondary primary':'secondary')+' plan-subscribe');
 a.href='#';
+a.dataset.payPlan=id;
 a.setAttribute('aria-label','Assinar '+title+' pelo Akilli Pay');
 a.addEventListener('click',event=>{event.preventDefault();iniciarCheckoutRadar(id,a)});
 c.append(a);
@@ -79,7 +86,13 @@ const container=target==='plans'&&index>1?'servicePlans':target;$(container).app
 drawPlans('plans');drawPlans('billingPlans');
 for(const area of areas){const l=node('label');const c=node('input');c.type='checkbox';c.name='interests';c.value=area;l.append(c,document.createTextNode(area));$('interests').append(l)}
 function view(id){for(const x of ['profile','dashboard','billing','feedback'])$(x).hidden=x!==id;for(const n of ['showRadar','showProfile','showSaved','showBilling','showFeedback'])$(n).removeAttribute('aria-current');$((id==='dashboard'?(savedOnly?'showSaved':'showRadar'):id==='profile'?'showProfile':id==='feedback'?'showFeedback':'showBilling')).setAttribute('aria-current','page')}
-async function load(){const {data:{session}}=await db.auth.getSession();user=session?.user; $('landing').hidden=!!user;$('app').hidden=!user;$('login').hidden=!!user;document.body.classList.toggle('signed-in',!!user);if(!user||recovery)return;const p=await db.from('profiles').select('*').eq('user_id',user.id).maybeSingle();if(p.error)throw p.error;profile=p.data;const s=await db.from('subscriptions').select('*').eq('user_id',user.id).maybeSingle();if(s.error)throw s.error;subscription=s.data;$('org').textContent=profile?.organization||'Nova organização';$('billingStatus').textContent=subscription?'Plano '+(plans.find(p=>p[0]===subscription.plan)?.[1]||subscription.plan)+' · '+({active:'Ativo',trial:'Em teste',expired:'Expirado',cancelled:'Cancelado',pending:'Pendente'}[subscription.status]||subscription.status)+' · acesso até '+new Date(subscription.access_until).toLocaleDateString('pt-BR'):'Sem assinatura';$('access').textContent=$('billingStatus').textContent;$('upgrade').hidden=strategic();$('strategicMetric').hidden=!strategic();$('highFilter').hidden=!strategic();$('scoreSort').hidden=!strategic();$('scoreSort').disabled=!strategic();$('radarSort').value=strategic()?'score':'deadline';if(!profile){view('profile');return}for(const [k,v] of Object.entries(profile)){const f=$('profileForm').elements.namedItem(k);if(f&&!['interests','resource_preferences'].includes(k))f.value=v??''}document.querySelectorAll('[name=interests]').forEach(c=>c.checked=profile.interests.includes(c.value));document.querySelectorAll('[name=resource_preferences]').forEach(c=>c.checked=(profile.resource_preferences||[]).includes(c.value));$('preferredFilter').hidden=!(profile.resource_preferences||[]).length;const complete=['has_cnpj','has_ict_partner','accepts_counterpart','project_stage'].filter(k=>profile[k]!==null&&profile[k]!==undefined&&profile[k]!=='').length;$('profileNudge').hidden=!strategic()||complete===4;$('profileProgress').textContent=complete+' de 4 informações de capacidade preenchidas. Dados ausentes limitam a análise.';view('dashboard');$('geoCity').disabled=!$('geoUF').value;$('geoIncludeNational').disabled=!$('geoUF').value;$('geoIncludeUnknown').disabled=!$('geoUF').value;$('geoHint').textContent='Nenhum recorte territorial obrigatório; selecione uma UF se desejar.';await refresh();if(pending){const choice=pending;pending=null;sessionStorage.removeItem('radar-plan');if(choice.plan!=='essencial')await requestPlan(choice.plan,choice.period)}}
+async function load(){const {data:{session}}=await db.auth.getSession();user=session?.user; $('landing').hidden=!!user;$('app').hidden=!user;$('login').hidden=!!user;document.body.classList.toggle('signed-in',!!user);if(!user||recovery)return;const p=await db.from('profiles').select('*').eq('user_id',user.id).maybeSingle();if(p.error)throw p.error;profile=p.data;const s=await db.from('subscriptions').select('*').eq('user_id',user.id).maybeSingle();if(s.error)throw s.error;subscription=s.data;$('org').textContent=profile?.organization||'Nova organização';$('billingStatus').textContent=subscription?'Plano '+(plans.find(p=>p[0]===subscription.plan)?.[1]||subscription.plan)+' · '+({active:'Ativo',trial:'Em teste',expired:'Expirado',cancelled:'Cancelado',pending:'Pendente'}[subscription.status]||subscription.status)+' · acesso até '+new Date(subscription.access_until).toLocaleDateString('pt-BR'):'Sem assinatura';$('access').textContent=$('billingStatus').textContent;$('upgrade').hidden=strategic();$('strategicMetric').hidden=!strategic();$('highFilter').hidden=!strategic();$('scoreSort').hidden=!strategic();$('scoreSort').disabled=!strategic();$('radarSort').value=strategic()?'score':'deadline';if(!profile){view('profile');return}for(const [k,v] of Object.entries(profile)){const f=$('profileForm').elements.namedItem(k);if(f&&!['interests','resource_preferences'].includes(k))f.value=v??''}document.querySelectorAll('[name=interests]').forEach(c=>c.checked=profile.interests.includes(c.value));document.querySelectorAll('[name=resource_preferences]').forEach(c=>c.checked=(profile.resource_preferences||[]).includes(c.value));$('preferredFilter').hidden=!(profile.resource_preferences||[]).length;const complete=['has_cnpj','has_ict_partner','accepts_counterpart','project_stage'].filter(k=>profile[k]!==null&&profile[k]!==undefined&&profile[k]!=='').length;$('profileNudge').hidden=!strategic()||complete===4;$('profileProgress').textContent=complete+' de 4 informações de capacidade preenchidas. Dados ausentes limitam a análise.';view('dashboard');$('geoCity').disabled=!$('geoUF').value;$('geoIncludeNational').disabled=!$('geoUF').value;$('geoIncludeUnknown').disabled=!$('geoUF').value;$('geoHint').textContent='Nenhum recorte territorial obrigatório; selecione uma UF se desejar.';await refresh();if(pending){const choice=pending;pending=null;sessionStorage.removeItem('radar-plan');if(choice.plan!=='essencial')await requestPlan(choice.plan,choice.period)}
+  const payPlan=sessionStorage.getItem('radar-checkout-pending');
+  if(payPlan==='essencial'||payPlan==='estrategico'){
+    sessionStorage.removeItem('radar-checkout-pending');
+    const button=document.querySelector('[data-pay-plan="'+payPlan+'"]');
+    if(button)await iniciarCheckoutRadar(payPlan,button);
+  }}
 async function readAll(makeQuery){const rows=[];const size=500;for(let start=0;;start+=size){const r=await makeQuery().range(start,start+size-1);if(r.error)throw r.error;rows.push(...r.data);if(r.data.length<size)return rows;}}
 async function refresh(){items=await readAll(()=>db.from('opportunities').select('*').order('deadline',{ascending:true}).order('id',{ascending:true}));const records=await readAll(()=>db.from('saved_opportunities').select('opportunity_id').order('opportunity_id',{ascending:true}));saved=new Set(records.map(x=>x.opportunity_id));scores=new Map();scoreFailed=false;if(strategic()){try{const results=await readAll(()=>db.rpc('radar_strategic_scores').order('score',{ascending:false}).order('opportunity_id',{ascending:true}));scores=new Map(results.map(x=>[x.opportunity_id,x]));}catch(e){scoreFailed=true;}}render()}
 function link(label,url){if(!url)return null;try{const u=new URL(url);if(u.protocol!=='https:'&&u.protocol!=='http:')return null;const a=node('a',label);a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';return a}catch{return null}}

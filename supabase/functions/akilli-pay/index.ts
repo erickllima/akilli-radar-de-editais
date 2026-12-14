@@ -1,5 +1,5 @@
 import {createClient} from "npm:@supabase/supabase-js@2.49.4";
-import {createCheckout,getStatus} from "../_shared/akilli-pay.ts";
+import {createCheckout,getStatus,getStatusById} from "../_shared/akilli-pay.ts";
 
 const CRON_SECRET_SHA256="39f40b6d3459a13127712bdccb0560c54da2f30c085ac1b74df03add60cf2740";
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info, x-radar-cron-secret","Access-Control-Allow-Methods":"POST, OPTIONS"};
@@ -87,6 +87,11 @@ Deno.serve(async req=>{
  let body:any={};
  try{body=await req.json()}catch{return reply({error:"invalid_json"},400)}
  try{
+   if(body.action==="inspect-provider"){
+     if(!await cronAuthorized(req)) return reply({error:"unauthorized"},401);
+     const s=await getStatusById(Number(body.provider_id));
+     return reply({id:s.id,external_reference:s.external_reference,state:s.state,access_granted:s.access_granted,access_mode:s.access_mode??null,payment_confirmed:s.payment_confirmed??false,payment_status:s.payment_status??null,voucher_state:s.voucher_state??null,latest_invoice:s.latest_invoice??null});
+   }
    if(body.action==="sync-batch"){
      if(!await cronAuthorized(req)) return reply({error:"unauthorized"},401);
      const cutoff=Date.now()-6*60*60*1000;

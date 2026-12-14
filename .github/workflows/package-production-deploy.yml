@@ -1,0 +1,37 @@
+name: Package production deploy
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - app.js
+      - style.css
+      - logo.png
+      - .github/workflows/package-production-deploy.yml
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify production files
+        run: |
+          test -f index.html
+          test -f app.js
+          test -f style.css
+          test -f logo.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: akilli-radar-site-deploy
+          path: |
+            index.html
+            app.js
+            style.css
+            logo.png
+          if-no-files-found: error
+          retention-days: 7

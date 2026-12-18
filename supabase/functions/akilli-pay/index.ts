@@ -74,6 +74,10 @@ async function syncRow(row:any){
    throw e;
  }
 }
+const campaignEndAt=Date.parse("2027-01-01T03:00:00Z");
+const campaignIntro={essencial:9900,estrategico:14900};
+function campaignReference(plan:Plan,uid:string){return "radar-promo26-"+plan+"-"+uid+"-"+crypto.randomUUID()}
+const campaignRef=(ref:string)=>ref.startsWith("radar-promo26-");
 async function voucherPrice(uid:string,plan:Plan,raw?:string|null){
  const base=getPlanPricing(plan).amount_cents;
  const code=String(raw||"").trim().toUpperCase();
@@ -141,9 +145,11 @@ Deno.serve(async req=>{
      const existing=await db.from("subscriptions").select("*").eq("user_id",uid).maybeSingle();if(existing.error)throw existing.error;
      if(activeSubscription(existing.data))return reply({error:"active_subscription"},409);
 
+     const campaignRequested=Date.now()<campaignEndAt&&!String(body.voucher_code||"").trim();
      if(row?.provider_id){
-       if(row.state==="open"){
+       if(row.state==="open" && !(campaignRef(String(row.external_reference))&&Date.now()>=campaignEndAt)){
          const wanted=String(body.voucher_code||"").trim().toUpperCase()||null;
+         if(campaignRequested&&!campaignRef(String(row.external_reference)))return reply({error:"previous_checkout_open"},409);
          if(row.plan===plan && (row.voucher_code||null)===wanted)return reply({checkout_url:row.checkout_url,discount_cents:row.discount_cents||0,final_amount_cents:row.final_amount_cents});
          return reply({error:"checkout_already_open"},409);
        }
@@ -163,12 +169,19 @@ Deno.serve(async req=>{
        if(r.error)throw r.error;row=await read();
      }
      const price=await voucherPrice(uid,plan,body.voucher_code);
+     const campaign=campaignRequested&&!price.voucher;
+     const priorRef=String(row.external_reference);
+     const reference=campaign ?
+       (priorRef.startsWith("radar-promo26-"+plan+"-")?priorRef:campaignReference(plan,uid)) :
+       (campaignRef(priorRef)?"radar-"+uid+"-"+crypto.randomUUID():priorRef);
+     const final=campaign?campaignIntro[plan]:price.final;
+     const discount=price.original-final;
      const prep=await db.from("akilli_pay_checkouts").update({
-       plan,voucher_id:price.voucher?.id??null,voucher_code:price.code,original_amount_cents:price.original,
-       discount_cents:price.discount,final_amount_cents:price.final,voucher_discount_cents:price.discount
+       plan,external_reference:reference,voucher_id:price.voucher?.id??null,voucher_code:price.code,original_amount_cents:price.original,
+       discount_cents:discount,final_amount_cents:final,voucher_discount_cents:price.discount
      }).eq("user_id",uid);
      if(prep.error)throw prep.error;row=await read();
-     const c=await createCheckout(plan,String(row.external_reference),money(price.final));
+     const c=await createCheckout(plan,reference,money(campaign?price.original:final),campaign?final:undefined);
      const save=await db.from("akilli_pay_checkouts").update({provider_id:c.id,checkout_url:c.checkout_url,state:c.state,checked_at:null,last_error:null}).eq("user_id",uid);
      if(save.error)throw save.error;
      if(price.voucher){
@@ -178,7 +191,7 @@ Deno.serve(async req=>{
        },{onConflict:"voucher_id,user_id"});
        if(vr.error)throw vr.error;
      }
-     return reply({checkout_url:c.checkout_url,discount_cents:price.discount,final_amount_cents:price.final,voucher_code:price.code});
+     return reply({checkout_url:c.checkout_url,discount_cents:discount,final_amount_cents:final,voucher_code:price.code});
    }
 
    if(body.action==="sync"){

@@ -7,3 +7,20 @@
 #candidateInterests{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
 #candidateInterests label{display:flex;align-items:center;gap:6px;margin:0;cursor:pointer}
 #interestWarning:not(:empty){display:block;margin-top:10px;color:#874100}
+
+#feedbackList details{margin-top:12px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+#feedbackList summary{display:grid;grid-template-columns:1fr auto auto 16px;gap:12px;align-items:center;cursor:pointer;padding:18px;list-style:none}
+#feedbackList summary::-webkit-details-marker{display:none}
+#feedbackList summary:after{content:"";width:8px;height:8px;border:solid var(--ink);border-width:0 2px 2px 0;transform:rotate(45deg)}
+#feedbackList [open] summary:after{transform:rotate(225deg)}
+#feedbackList summary:hover,#feedbackList [open] summary{background:#fff6eb;border-radius:12px}
+#feedbackList small{display:block;margin-top:5px;color:#53616d}
+.fb-score{font-size:13px;font-weight:700}
+.fb-body{padding:0 18px 10px}
+.fb-body h3{font-size:16px;margin:22px 0 10px}
+.fb-body dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px 24px;margin:0}
+.fb-body dl div{border-top:1px solid var(--line);padding-top:10px}
+.fb-body dt{font-size:13px;font-weight:600;color:#53616d}
+.fb-body dd{margin:5px 0 0;white-space:pre-wrap;line-height:1.5}
+.fb-comments dl{grid-template-columns:1fr}
+@media(max-width:700px){#feedbackList summary{grid-template-columns:1fr auto;gap:8px;padding:14px}#feedbackList summary:after{grid-row:1;grid-column:2}#feedbackList .fb-score{grid-column:1/-1}}

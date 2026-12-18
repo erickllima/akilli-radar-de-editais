@@ -50,7 +50,7 @@ $('loginForm').elements.email.addEventListener('input',updateMasterActivation);u
 $('loginForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),b=$('loginButton');$('loginMsg').textContent='';b.disabled=true;b.textContent='Entrando…';try{const r=await db.auth.signInWithPassword({email:String(f.get('email')||'').trim(),password:String(f.get('password')||'')});if(r.error){$('loginMsg').textContent=authMessage(r.error);updateMasterActivation();return}await bootstrap()}catch(err){$('loginMsg').textContent=authMessage(err)}finally{b.disabled=false;b.textContent='Entrar'}};
 $('activateMaster').onclick=async()=>{const f=new FormData($('loginForm')),email=String(f.get('email')||'').trim().toLowerCase(),password=String(f.get('password')||''),b=$('activateMaster');$('loginMsg').textContent='';if(email!==MASTER_EMAIL){$('loginMsg').textContent='A ativação Master é exclusiva para '+MASTER_EMAIL+'.';return}if(!password){$('loginMsg').textContent='Informe a senha que deseja usar antes de ativar a conta.';return}b.disabled=true;b.textContent='Ativando…';try{const r=await db.auth.signUp({email,password,options:{emailRedirectTo:'https://akillibrasil.com/radardeeditais/'}});if(r.error){$('loginMsg').textContent=authMessage(r.error);return}if(r.data?.session){$('loginMsg').textContent='Conta criada. Aguarde a promoção Master e tente entrar novamente.'}else{$('loginMsg').textContent='Conta Master criada. Confirme o e-mail enviado para '+MASTER_EMAIL+' e depois volte a este painel para entrar.'}}catch(err){$('loginMsg').textContent=authMessage(err)}finally{b.disabled=false;b.textContent='Ativar conta Master'}};
 $('logout').onclick=async()=>{await db.auth.signOut();location.reload()};
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-pressed','false'));b.setAttribute('aria-pressed','true');for(const id of ['subscriptions','catalog','vouchers'])$(id).hidden=id!==b.dataset.tab});
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-pressed','false'));b.setAttribute('aria-pressed','true');for(const id of ['subscriptions','catalog','vouchers','feedbacks'])$(id).hidden=id!==b.dataset.tab;if(b.dataset.tab==='feedbacks')loadFeedback()});
 document.querySelectorAll('.subtabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.subtabs button').forEach(x=>x.setAttribute('aria-pressed','false'));b.setAttribute('aria-pressed','true');catalogMode=b.dataset.catalog;renderCatalog()});
 $('subscriptionSearch').oninput=renderSubscriptions;$('catalogSearch').oninput=renderCatalog;$('catalogStatus').onchange=renderCatalog;
 $('refreshSubscriptions').onclick=()=>loadSubscriptions().catch(e=>toast(e.message));$('refreshCatalog').onclick=()=>loadCatalog().catch(e=>toast(e.message));$('refreshVouchers').onclick=()=>loadVouchers().catch(e=>toast(e.message));
@@ -66,4 +66,99 @@ if(!interests.length){
 const opportunity={title:f.get('title'),institution:f.get('institution'),theme:f.get('theme'),resource_type:f.get('resource_type'),interests,deadline:new Date(f.get('deadline')).toISOString(),opens_at:f.get('opens_at')?new Date(f.get('opens_at')).toISOString():null,official_url:f.get('official_url'),application_url:f.get('application_url')||null,amount:f.get('amount')||null,amount_scope:f.get('amount_scope')||null,summary:f.get('summary')||null,eligibility:f.get('eligibility')||null,geography:f.get('geography')||null,territorial_scope:f.get('territorial_scope'),eligible_states:arr('eligible_states'),eligible_municipalities:arr('eligible_municipalities'),source_key:f.get('source_key')||null,evidence_url:f.get('evidence_url')||f.get('official_url')};try{await api('publish-candidate',{url:f.get('url'),opportunity,notes:f.get('notes')||null});$('candidateDialog').close();await Promise.all([loadCatalog(),loadDashboard()]);toast('Candidato publicado no Radar.')}catch(err){toast(err.message)}};
 $('voucherForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('create-voucher',{code:f.get('code'),description:f.get('description'),discount_type:f.get('discount_type'),discount_value:Number(f.get('discount_value')),applicable_plans:f.getAll('plans'),max_redemptions:f.get('max_redemptions')?Number(f.get('max_redemptions')):null,starts_at:f.get('starts_at')?new Date(f.get('starts_at')).toISOString():null,expires_at:f.get('expires_at')?new Date(f.get('expires_at')).toISOString():null,active:f.has('active')});e.target.reset();e.target.elements.active.checked=true;e.target.querySelectorAll('[name=plans]').forEach(x=>x.checked=true);await Promise.all([loadVouchers(),loadDashboard()]);toast('Voucher criado.')}catch(err){toast(err.message)}};
 $('voucherList').onclick=async e=>{if(e.target.dataset.voucherToggle){try{await api('update-voucher',{id:e.target.dataset.voucherToggle,active:e.target.dataset.active==='true'});await Promise.all([loadVouchers(),loadDashboard()]);toast('Voucher atualizado.')}catch(err){toast(err.message)}}};
+const feedbackChoices={
+ "usage_frequency": {
+  "once": "Uma vez",
+  "few": "Algumas vezes",
+  "weekly": "Semanalmente",
+  "daily": "Diariamente"
+ },
+ "outcome": {
+  "none": "Usei, mas não encontrei algo útil",
+  "found": "Encontrei oportunidade relevante",
+  "saved": "Salvei ou compartilhei uma oportunidade",
+  "started": "Comecei a preparar uma proposta",
+  "submitted": "Submeti uma proposta",
+  "not_tested": "Ainda não testei o catálogo"
+ },
+ "retention": {
+  "daily": "Diariamente",
+  "weekly": "Semanalmente",
+  "monthly": "Mensalmente",
+  "unlikely": "Provavelmente não voltaria",
+  "unknown": "Ainda não sei"
+ },
+ "purchase_intent": {
+  "yes": "Sim",
+  "maybe": "Talvez",
+  "no": "Não",
+  "unknown": "Ainda não sei"
+ },
+ "time_saved": {
+  "none": "Nenhum",
+  "under30": "Menos de 30 min",
+  "30to60": "30 a 60 min",
+  "1to3": "1 a 3 horas",
+  "over3": "Mais de 3 horas",
+  "unknown": "Não sei estimar"
+ },
+ "preferred_plan": {
+  "essencial": "Radar Essencial",
+  "estrategico": "Radar Estratégico",
+  "services": "Serviços especializados",
+  "none": "Nenhuma",
+  "unknown": "Ainda não sei"
+ },
+ "monthly_budget": {
+  "zero": "Não pagaria",
+  "under50": "Até R$ 49",
+  "50to99": "R$ 50 a R$ 99",
+  "100to249": "R$ 100 a R$ 249",
+  "250plus": "R$ 250 ou mais",
+  "unknown": "Ainda não sei"
+ }
+};
+const ratingLabels={onboarding:'Cadastro e interesses',usability:'Facilidade de uso',relevance:'Aderência dos editais',data_quality:'Clareza e confiabilidade',catalog_volume:'Quantidade e diversidade',strategic_value:'Score e análise estratégica',trust:'Confiança nas decisões'};
+const usageLabels={usage_frequency:'Uso durante o beta',outcome:'Resultado alcançado',time_saved:'Tempo economizado',retention:'Frequência de retorno',purchase_intent:'Consideraria pagar?',preferred_plan:'Plano de interesse',monthly_budget:'Orçamento mensal'};
+const commentLabels={strengths:'Pontos fortes',friction:'Dificuldades',missing_opportunities:'Oportunidades que faltaram',score_example:'Problemas com o score ou a análise',next_feature:'Próxima melhoria',bug_details:'Erros relatados'};
+function feedbackCard({full_name,organization,response:r}){
+ const card=document.createElement('details');
+ card.name='radar-feedback';
+ const name=full_name?.trim()||'Usuário '+r.user_id.slice(0,8);
+ function group(title,labels,ratings=false){
+  const items=Object.entries(labels).map(([key,label])=>{
+   const v=r[key];
+   const answer=v==null||v===''?(ratings?'Não avaliado':'Não informado'):ratings?v+'/5':feedbackChoices[key]?.[v]??v;
+   return '<div><dt>'+esc(label)+'</dt><dd>'+esc(answer)+'</dd></div>';
+  });
+  return '<h3>'+title+'</h3><dl>'+items.join('')+'</dl>';
+ }
+ card.innerHTML='<summary><span><strong>'+esc(name)+'</strong><small>'+esc([organization,dt(r.updated_at)].filter(Boolean).join(' · '))+'</small></span>'+
+ '<span class="fb-score">Satisfação '+esc(r.overall??'—')+'/5</span><span class="fb-score">Recomendação '+esc(r.nps??'—')+'/10</span></summary>'+
+ '<div class="fb-body">'+group('Experiência com o Radar',ratingLabels,true)+group('Uso e intenção de compra',usageLabels)+
+ '<div class="fb-comments">'+group('Comentários e sugestões',commentLabels)+'</div>'+
+ '<p>Contato sobre esta avaliação <strong>'+(r.contact_allowed?'autorizado':'não autorizado')+'</strong></p></div>';
+ return card;
+}
+async function loadFeedback(){
+ const button=$('refreshFeedback'),state=$('feedbackState'),list=$('feedbackList');
+ if(button.disabled)return;
+ button.disabled=true;
+ list.replaceChildren();
+ state.textContent='Carregando avaliações…';
+ try{
+  const rows=[];
+  for(;;){
+   const {data,error}=await db.rpc('radar_admin_feedback').range(rows.length,rows.length+99);
+   if(error)throw error;
+   rows.push(...data);
+   if(data.length<100)break;
+  }
+  list.replaceChildren(...rows.map(feedbackCard));
+  state.textContent=rows.length===0?'Nenhuma avaliação recebida até agora.':rows.length===1?'1 avaliação recebida.':rows.length+' avaliações, da mais recente à mais antiga.';
+ }catch{
+  state.textContent='Não foi possível carregar as avaliações. Clique em Atualizar para tentar novamente.';
+ }finally{button.disabled=false}
+}
+$('refreshFeedback').onclick=loadFeedback;
 bootstrap();

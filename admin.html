@@ -1,16 +1,20 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#202832"><meta name="akilli-radar-build" content="20261216-interests"><title>Administração — Akilli Radar</title>
-<link rel="stylesheet" href="./admin.css?v=20261216-interests"></head>
+<meta name="theme-color" content="#202832"><meta name="akilli-radar-build" content="20261217-feedback"><title>Administração — Akilli Radar</title>
+<link rel="stylesheet" href="./admin.css?v=20261217-feedback"></head>
 <body>
 <header><a class="brand" href="./"><img src="./logo.png" alt="Akilli Brasil"><span>RADAR DE EDITAIS <b>ADMIN</b></span></a><a class="back" href="./">← Voltar ao Radar</a></header>
 <main>
-<section id="loginBox" class="login-card"><span class="eyebrow">ACESSO RESTRITO</span><h1>Administração do Radar</h1><p>Use uma conta autorizada para acessar assinaturas, catálogo e vouchers.</p>
+<section id="loginBox" class="login-card"><span class="eyebrow">ACESSO RESTRITO</span><h1>Administração do Radar</h1><p>Use uma conta autorizada para acessar assinaturas, catálogo, vouchers e feedbacks.</p>
 <form id="loginForm"><label>E-mail<input name="email" type="email" required autocomplete="email"></label><label>Senha<input name="password" type="password" required autocomplete="current-password"></label><button id="loginButton">Entrar</button><p id="loginMsg" class="login-message" role="status"></p><div id="masterActivation" class="master-activation" hidden><p>Primeiro acesso da conta Master? Defina a senha acima e ative a conta. Você receberá um e-mail de confirmação.</p><button id="activateMaster" type="button" class="ghost">Ativar conta Master</button></div></form></section>
 <div id="adminApp" hidden>
 <div class="admin-head"><div><span class="eyebrow">PAINEL ADMINISTRATIVO</span><h1>Operação do Radar</h1><p id="adminIdentity"></p></div><button id="logout" class="ghost">Sair</button></div>
 <div id="metrics" class="metrics"></div>
-<nav class="tabs" aria-label="Áreas administrativas"><button data-tab="subscriptions" aria-pressed="true">Assinaturas</button><button data-tab="catalog">Catálogo completo</button><button data-tab="vouchers">Vouchers</button></nav>
+<nav class="tabs" aria-label="Áreas administrativas"><button data-tab="subscriptions" aria-pressed="true">Assinaturas</button><button data-tab="catalog">Catálogo completo</button><button data-tab="vouchers">Vouchers</button><button data-tab="feedbacks" aria-pressed="false">Feedbacks</button></nav>
+<section id="feedbacks" class="panel" hidden>
+<div class="panel-head"><div><h2>Feedbacks recebidos</h2><p id="feedbackState" role="status"></p></div><button id="refreshFeedback" class="ghost">Atualizar</button></div>
+<div id="feedbackList"></div>
+</section>
 
 <section id="subscriptions" class="panel">
 <div class="panel-head"><div><h2>Assinaturas e usuários</h2><p>Contas, plano, estado financeiro e vínculo com Akilli Pay.</p></div><button id="refreshSubscriptions" class="ghost">Atualizar</button></div>
@@ -68,4 +72,4 @@
 <label class="wide">Notas administrativas<textarea name="notes"></textarea></label>
 </div><div class="dialog-actions"><button value="cancel" class="ghost">Cancelar</button><button id="publishCandidate" value="default">Publicar no Radar</button></div></form></dialog>
 <div id="toast" role="status"></div>
-<script type="module" src="./admin.js?v=20261216-interests"></script></body></html>
+<script type="module" src="./admin.js?v=20261217-feedback"></script></body></html>

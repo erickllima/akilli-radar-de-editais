@@ -21,11 +21,15 @@ export function getPlanPricing(plan:Plan){
   if(!Object.hasOwn(planPricing,plan)) throw new Error("invalid_plan");
   return planPricing[plan];
 }
-export async function createCheckout(plan:Plan, reference:string, customAmount?:string) {
+export async function createCheckout(plan:Plan, reference:string, customAmount?:string, introCents?:number) {
   const config=getPlanPricing(plan);
   const amount=customAmount??config.amount;
   if (!/^[a-zA-Z0-9_.:@-]{1,120}$/.test(reference) || !/^(?:[1-9]\d{0,6})(?:\.\d{2})$/.test(amount)) throw new Error("invalid_checkout");
   const data = await request("POST",undefined,{title:config.title,amount,external_reference:reference,activation_mode:"after_confirmation"});
+  if(introCents!==undefined){
+    const campaign=data.radar_campaign;
+    if(campaign?.id!=="radar-dezembro-2026"||campaign.intro!==introCents||campaign.regular!==config.amount_cents||campaign.cycles!==3)throw new Error("radar_campaign_not_confirmed");
+  }
   const url = new URL(data.checkout_url);
   if (!Number.isSafeInteger(data.id) || data.id <= 0 || url.origin !== "https://pagamentos.akillibrasil.com" || url.pathname !== "/aderir.php" || !url.searchParams.get("t")) throw new Error("invalid_checkout_response");
   return {id:data.id,checkout_url:url.href,state:data.state};

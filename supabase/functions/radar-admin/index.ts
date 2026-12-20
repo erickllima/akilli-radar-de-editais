@@ -66,22 +66,28 @@ async function syncProvider(userId:string){
  return {state:s.state,access_granted:s.access_granted,payment_status:s.payment_status??null};
 }
 function opportunityPayload(x:any){
- const deadline=new Date(x.deadline);if(!Number.isFinite(deadline.getTime()))throw new Error("invalid_deadline");
+ const precision=x.deadline_precision??"timestamp";
+ if(!["timestamp","date","rolling","not_indicated"].includes(precision))throw new Error("invalid_deadline");
+ const undated=precision==="rolling"||precision==="not_indicated";
+ const deadline=x.deadline?new Date(x.deadline):null;
+ if(undated?(x.deadline!=null||x.undated_open_verified!==true):(!deadline||!Number.isFinite(deadline.getTime())||deadline.getTime()<=Date.now()))
+   throw new Error(undated?"undated_open_verification_required":"invalid_deadline");
  const official=https(x.official_url);if(!official)throw new Error("invalid_official_url");
  const application=x.application_url?https(x.application_url):null;if(x.application_url&&!application)throw new Error("invalid_application_url");
- const evidence=x.evidence_url?https(x.evidence_url):official;
+ const evidence=x.evidence_url?https(x.evidence_url):official;if(!evidence)throw new Error("invalid_official_url");
  const interests=Array.isArray(x.interests)?x.interests.map((v:any)=>clean(v,80)).filter(Boolean):[];
  if(!interests.length)throw new Error("interests_required");
  const opens=x.opens_at?new Date(x.opens_at):null;if(opens&&!Number.isFinite(opens.getTime()))throw new Error("invalid_opens_at");
  const status=opens&&opens.getTime()>Date.now()?"scheduled":"open";
+ if(undated&&status!=="open")throw new Error("undated_open_verification_required");
  return {
    title:clean(x.title,500),institution:clean(x.institution,300),theme:clean(x.theme,300),interests,
    amount:x.amount==null||x.amount===""?null:Number(x.amount),amount_scope:clean(x.amount_scope,1000)||null,
    resource_type:clean(x.resource_type,120),counterpart:clean(x.counterpart,1000)||null,official_url:official,application_url:application,
    summary:clean(x.summary,5000)||null,eligibility:clean(x.eligibility,5000)||null,ict_requirement:clean(x.ict_requirement,2000)||null,
-   geography:clean(x.geography,2000)||null,opens_at:opens?opens.toISOString():null,deadline:deadline.toISOString(),status,
+   geography:clean(x.geography,2000)||null,opens_at:opens?opens.toISOString():null,deadline:deadline?.toISOString()??null,status,
    verified_at:new Date().toISOString(),source_key:clean(x.source_key,500)||("manual:"+crypto.randomUUID()),evidence_url:evidence,
-   deadline_precision:x.deadline_precision==="date"?"date":"timestamp",
+   deadline_precision:precision,
    proponent_types:Array.isArray(x.proponent_types)?x.proponent_types:null,partner_types:Array.isArray(x.partner_types)?x.partner_types:null,
    eligible_states:Array.isArray(x.eligible_states)?x.eligible_states:null,national_scope:typeof x.national_scope==="boolean"?x.national_scope:null,
    requires_cnpj:typeof x.requires_cnpj==="boolean"?x.requires_cnpj:null,requires_ict:typeof x.requires_ict==="boolean"?x.requires_ict:null,
@@ -149,7 +155,9 @@ Deno.serve(async req=>{
    }
    if(body.action==="set-opportunity-status"){
      const status=clean(body.status,30);if(!allowedOppStatus.has(status))throw new Error("invalid_status");
-     const u=await db.from("opportunities").update({status}).eq("id",clean(body.id,60));if(u.error)throw u.error;return reply({ok:true});
+     const id=clean(body.id,60);
+     if(status==="open"){const row=await db.from("opportunities").select("deadline,deadline_precision,status").eq("id",id).maybeSingle();if(row.error)throw row.error;if(row.data?.deadline==null&&row.data?.status!=="open")throw new Error("undated_open_verification_required");}
+     const u=await db.from("opportunities").update({status}).eq("id",id);if(u.error)throw u.error;return reply({ok:true});
    }
    if(body.action==="list-vouchers"){
      const [v,r]=await Promise.all([db.from("discount_vouchers").select("*").order("created_at",{ascending:false}),db.from("voucher_redemptions").select("*").order("created_at",{ascending:false})]);
@@ -177,7 +185,7 @@ Deno.serve(async req=>{
    return reply({error:"invalid_action"},400);
  }catch(e){
    const message=e instanceof Error?e.message:"admin_error";
-   const bad=["provider_not_linked","provider_managed","invalid_subscription","access_until_required","invalid_access_until","invalid_queue_url","invalid_deadline","invalid_official_url","invalid_application_url","interests_required","invalid_opens_at","required_fields_missing","invalid_status","invalid_voucher","invalid_dates"];
+   const bad=["provider_not_linked","provider_managed","invalid_subscription","access_until_required","invalid_access_until","invalid_queue_url","invalid_deadline","undated_open_verification_required","invalid_official_url","invalid_application_url","interests_required","invalid_opens_at","required_fields_missing","invalid_status","invalid_voucher","invalid_dates"];
    if(bad.includes(message))return reply({error:message},422);
    console.error("radar-admin",message);return reply({error:"admin_error"},500);
  }

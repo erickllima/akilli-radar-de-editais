@@ -99,7 +99,7 @@ async function getProjects(primary){
 function resetRadar(){
  ++refreshVersion;
  expanded.clear();items=[];saved=new Set();scores=new Map();scoreFailed=false;
- $('search').value='';$('results').replaceChildren();$('radarSort').value=strategic()?'score':'deadline';
+ $('search').value='';$('deadlineFilter').value='all';$('results').replaceChildren();$('radarSort').value=strategic()?'score':'deadline';
  $('geoClear').click();setRadarFilter('all');
 }
 function editCurrent(){fillProfile();view('profile')}
@@ -164,9 +164,14 @@ function matchesResourceFilter(filter,x){
  if(filter==='public')return type==='contratacao';
  return true;
 }
-const daysLeft=x=>Math.ceil((new Date(x.deadline)-Date.now())/86400000);
-function dateText(x){return new Date(x.deadline).toLocaleDateString('pt-BR',{timeZone:'America/Recife'})}
-function deadlineText(x){return x.deadline_precision==='date'?dateText(x)+' · horário não confirmado':new Date(x.deadline).toLocaleString('pt-BR',{timeZone:'America/Recife',dateStyle:'short',timeStyle:'short'})}
+function deadlineMode(x){return x.deadline_precision==='rolling'?'rolling':x.deadline_precision==='not_indicated'?'not_indicated':'fixed'}
+function deadlineLabel(x){return deadlineMode(x)==='rolling'?'Fluxo contínuo':'Data não indicada'}
+function deadlineTime(x){return x.deadline?Date.parse(x.deadline):NaN}
+function deadlineOpen(x,now=Date.now()){return deadlineMode(x)!=='fixed'?x.deadline===null:deadlineTime(x)>now}
+function deadlineUrgent(x,now=Date.now()){const d=deadlineTime(x)-now;return deadlineMode(x)==='fixed'&&d>0&&d<=7*86400000}
+function compareDeadlines(a,b){const aTime=deadlineTime(a),bTime=deadlineTime(b);if(Number.isFinite(aTime)&&Number.isFinite(bTime))return aTime-bTime;if(Number.isFinite(aTime))return -1;if(Number.isFinite(bTime))return 1;return Number(deadlineMode(a)!=='rolling')-Number(deadlineMode(b)!=='rolling')}
+function dateText(x){return Number.isFinite(deadlineTime(x))?new Date(x.deadline).toLocaleDateString('pt-BR',{timeZone:'America/Recife'}):deadlineLabel(x)}
+function deadlineText(x){if(!Number.isFinite(deadlineTime(x)))return deadlineLabel(x);return x.deadline_precision==='date'?dateText(x)+' · horário não confirmado':new Date(x.deadline).toLocaleString('pt-BR',{timeZone:'America/Recife',dateStyle:'short',timeStyle:'short'})}
 function amountText(x){return x.amount!=null?Number(x.amount).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):x.amount_scope?'Ver condições':'Não informado'}
 function chip(label,tone='neutral',ic){const c=node('span',null,'radar-chip '+tone);if(ic)c.append(icon(ic));c.append(document.createTextNode(label));return c}
 function tone(s){return s.score>=80?'green':s.score>=60?'blue':s.score>=40?'amber':'muted'}
@@ -193,14 +198,14 @@ for(const id of ['geoScope','geoUF','geoIncludeNational','geoIncludeUnknown'])$(
 $('radarPrev').onclick=()=>{radarPage=Math.max(1,radarPage-1);render();$('resultCount').scrollIntoView({block:'nearest'})};$('radarNext').onclick=()=>{radarPage++;render();$('resultCount').scrollIntoView({block:'nearest'})};
 
 function render(){
- const target=$('results');target.replaceChildren();const base=items.filter(x=>new Date(x.deadline)>new Date());const high=x=>scores.has(x.id)&&scores.get(x.id).score>=80;const urgent=x=>daysLeft(x)<=7;
+ const target=$('results');target.replaceChildren();const now=Date.now();const base=items.filter(x=>deadlineOpen(x,now));const high=x=>scores.has(x.id)&&scores.get(x.id).score>=80;const urgent=x=>deadlineUrgent(x,now);
  $('metricTotal').textContent=base.length;$('metricUrgent').textContent=base.filter(urgent).length;$('metricSaved').textContent=base.filter(x=>saved.has(x.id)).length;$('metricHigh').textContent=scoreFailed?'—':base.filter(high).length;
  $('radarTitle').textContent=savedOnly?'Suas oportunidades salvas':'Seu radar de oportunidades';$('scoreNotice').hidden=!strategic();$('scoreNotice').textContent=scoreFailed?'Análise estratégica temporariamente indisponível. Os editais continuam disponíveis.':'Score indicativo de 0 a 100, baseado nos dados disponíveis. Não representa probabilidade de aprovação.';
- const term=$('search').value.toLowerCase().trim();const geo=geoCurrent();const list=base.filter(x=>geoMatches(x,geo)&&(!savedOnly||saved.has(x.id))&&[x.title,x.theme,x.institution,x.resource_type,...x.interests].join(' ').toLowerCase().includes(term)&&matchesResourceFilter(activeFilter,x)&&({high:strategic()&&high(x),urgent:urgent(x),preferred:(profile?.resource_preferences||[]).includes(category(x))}[activeFilter]??true));
- list.sort((a,b)=>{if(strategic()&&$('radarSort').value==='score'){const d=(scores.get(b.id)?.score??-1)-(scores.get(a.id)?.score??-1);if(d)return d}return new Date(a.deadline)-new Date(b.deadline)});
+ const term=$('search').value.toLowerCase().trim();const geo=geoCurrent();const prazo=$('deadlineFilter').value;const list=base.filter(x=>(prazo==='all'||deadlineMode(x)===prazo)&&geoMatches(x,geo)&&(!savedOnly||saved.has(x.id))&&[x.title,x.theme,x.institution,x.resource_type,...x.interests].join(' ').toLowerCase().includes(term)&&matchesResourceFilter(activeFilter,x)&&({high:strategic()&&high(x),urgent:urgent(x),preferred:(profile?.resource_preferences||[]).includes(category(x))}[activeFilter]??true));
+ list.sort((a,b)=>{if(strategic()&&$('radarSort').value==='score'){const d=(scores.get(b.id)?.score??-1)-(scores.get(a.id)?.score??-1);if(d)return d}return compareDeadlines(a,b)});
  const pages=Math.max(1,Math.ceil(list.length/RADAR_PAGE_SIZE));radarPage=Math.max(1,Math.min(radarPage,pages));$('radarPages').hidden=pages<=1;$('radarPrev').disabled=radarPage===1;$('radarNext').disabled=radarPage===pages;$('radarPageInfo').textContent='Página '+radarPage+' de '+pages;$('resultCount').textContent=(list.length===1?'1 oportunidade encontrada':list.length+' oportunidades encontradas')+(pages>1?' · página '+radarPage+' de '+pages:'');if(!list.length){const empty=node('div',null,'radar-empty');empty.append(icon('radar'),node('h3','Nenhuma oportunidade neste filtro'),node('p','Experimente outra busca ou ajuste seus interesses.'));target.append(empty);return}
  for(const x of list.slice((radarPage-1)*RADAR_PAGE_SIZE,radarPage*RADAR_PAGE_SIZE)){const s=strategic()?scores.get(x.id):null;const [ic,color]=resourceInfo(x);const support=category(x)==='programa';const matched=x.interests.filter(a=>profile.interests.includes(a));const card=node('details',null,'radar-card '+color);card.open=expanded.has(x.id);card.addEventListener('toggle',()=>{if(card.open)expanded.add(x.id);else expanded.delete(x.id)});
- const header=node('summary',null,'radar-card-head');const mark=node('span',null,'card-type '+color);mark.append(icon(ic));const main=node('div',null,'radar-card-main');main.append(node('span',x.institution,'radar-institution'),node('h3',x.title));const tags=node('div',null,'radar-chips');tags.append(chip(support?'Programa de apoio':x.resource_type,color),chip(geoLabel(x),'neutral'));if(urgent(x))tags.append(chip('Prazo curto','amber','clock'));if(saved.has(x.id))tags.append(chip('Salvo','blue','bookmark'));main.append(tags);
+ const header=node('summary',null,'radar-card-head');const mark=node('span',null,'card-type '+color);mark.append(icon(ic));const main=node('div',null,'radar-card-main');main.append(node('span',x.institution,'radar-institution'),node('h3',x.title));const tags=node('div',null,'radar-chips');tags.append(chip(support?'Programa de apoio':x.resource_type,color),chip(geoLabel(x),'neutral'));if(urgent(x))tags.append(chip('Prazo curto','amber','clock'));else if(deadlineMode(x)!=='fixed')tags.append(chip(deadlineLabel(x),deadlineMode(x)==='rolling'?'blue':'neutral','clock'));if(saved.has(x.id))tags.append(chip('Salvo','blue','bookmark'));main.append(tags);
  const meta=node('div',null,'radar-card-meta');for(const [label,value,sub] of [['Prazo',dateText(x)],support?['Benefício',x.resource_type]:['Valor divulgado',amountText(x),x.amount!=null?x.amount_scope:null]]){const e=node('div');e.append(node('span',label),node('strong',value));if(sub)e.append(node('small',sub));meta.append(e)}
  const tail=node('div',null,'radar-tail');if(s){const n=node('div',null,'score-display '+tone(s));n.append(node('strong',String(s.score)),node('span','/100'),node('small',s.band));n.setAttribute('aria-label','Score '+s.score+' de 100, '+s.band);tail.append(n)}const ex=node('span',null,'expand-label');ex.append(node('span','Detalhes'),icon('chevron'));tail.append(ex);header.append(mark,main,meta,tail);card.append(header);
  const body=node('div',null,'radar-card-body');const related=node('div',null,'related-block');related.append(node('strong','Seus interesses relacionados'));const rt=node('div',null,'radar-chips');for(const m of matched)rt.append(chip(m));related.append(rt);body.append(related);
@@ -211,7 +216,7 @@ function render(){
  }
 }
 function setRadarFilter(value){radarPage=1;activeFilter=value;document.querySelectorAll('#radarFilters button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter===value)));render()}
-$('radarFilters').addEventListener('click',e=>{const b=e.target.closest('button[data-filter]');if(b)setRadarFilter(b.dataset.filter)});$('radarSort').onchange=()=>{radarPage=1;render()};$('completeProfile').onclick=editCurrent;
+$('radarFilters').addEventListener('click',e=>{const b=e.target.closest('button[data-filter]');if(b)setRadarFilter(b.dataset.filter)});$('radarSort').onchange=$('deadlineFilter').onchange=()=>{radarPage=1;render()};$('completeProfile').onclick=editCurrent;
 
 const feedbackVersion='beta-v1';let feedbackStep=0,feedbackBusy=false,feedbackOwner=null,feedbackRecord=null;
 const feedbackRatings=['onboarding','usability','relevance','data_quality','catalog_volume','strategic_value','trust','overall','nps'];

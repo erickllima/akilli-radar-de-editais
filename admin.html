@@ -62,7 +62,7 @@
 <label>Tema<input name="theme" required></label><label>Tipo de recurso<input name="resource_type" required placeholder="Subvenção, programa, contratação pública..."></label>
 <fieldset class="wide"><legend>Interesses · selecione pelo menos um</legend>
 <div id="candidateInterests"></div><small id="interestWarning" role="status"></small></fieldset>
-<label>Prazo<input name="deadline" type="datetime-local" required></label><label>Abertura<input name="opens_at" type="datetime-local"></label>
+<label>Tipo de prazo<select name="deadline_precision" required><option value="timestamp">Data e hora</option><option value="date">Somente data (horário não indicado)</option><option value="rolling">Fluxo contínuo</option><option value="not_indicated">Data não indicada</option></select></label><label id="candidateDeadlineLabel">Prazo<input name="deadline" type="datetime-local" required></label><label id="candidateDeadlineEvidence" hidden><input name="undated_open_verified" type="checkbox"> Confirmei na fonte oficial que as inscrições estão abertas e que não há data final indicada.</label><label>Abertura<input name="opens_at" type="datetime-local"></label>
 <label class="wide">URL oficial<input name="official_url" type="url" required></label><label class="wide">URL de inscrição<input name="application_url" type="url"></label>
 <label>Valor (R$)<input name="amount" type="number" min="0" step="0.01"></label><label>Escopo do valor<input name="amount_scope"></label>
 <label class="wide">Resumo<textarea name="summary"></textarea></label><label class="wide">Elegibilidade<textarea name="eligibility"></textarea></label>
@@ -72,4 +72,4 @@
 <label class="wide">Notas administrativas<textarea name="notes"></textarea></label>
 </div><div class="dialog-actions"><button value="cancel" class="ghost">Cancelar</button><button id="publishCandidate" value="default">Publicar no Radar</button></div></form></dialog>
 <div id="toast" role="status"></div>
-<script type="module" src="./admin.js?v=20261217-feedback"></script></body></html>
+<script type="module" src="./admin.js?v=20261220-prazos"></script></body></html>

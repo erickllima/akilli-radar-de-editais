@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#202832"><meta name="akilli-radar-build" content="20261217-feedback"><title>Administração — Akilli Radar</title>
-<link rel="stylesheet" href="./admin.css?v=20261217-feedback"></head>
+<meta name="theme-color" content="#202832"><meta name="akilli-radar-build" content="20261223-assinaturas"><title>Administração — Akilli Radar</title>
+<link rel="stylesheet" href="./admin.css?v=20261223-assinaturas"></head>
 <body>
 <header><a class="brand" href="./"><img src="./logo.png" alt="Akilli Brasil"><span>RADAR DE EDITAIS <b>ADMIN</b></span></a><a class="back" href="./">← Voltar ao Radar</a></header>
 <main>
@@ -17,9 +17,9 @@
 </section>
 
 <section id="subscriptions" class="panel">
-<div class="panel-head"><div><h2>Assinaturas e usuários</h2><p>Contas, plano, estado financeiro e vínculo com Akilli Pay.</p></div><button id="refreshSubscriptions" class="ghost">Atualizar</button></div>
-<div class="toolbar"><input id="subscriptionSearch" type="search" placeholder="Buscar por e-mail, nome ou organização"></div>
-<div class="table-wrap"><table><thead><tr><th>Usuário</th><th>Plano</th><th>Status</th><th>Pagamento</th><th>Acesso</th><th>Ações</th></tr></thead><tbody id="subscriptionRows"></tbody></table></div>
+<div class="panel-head"><div><h2>Assinaturas e usuários</h2><p>Prazo de acesso e situação financeira são independentes. Datas no horário de Recife.</p></div><button id="refreshSubscriptions" class="ghost">Atualizar</button></div>
+<div class="catalog-summary" id="subscriptionSummary" role="status"></div><div class="toolbar"><input id="subscriptionSearch" type="search" placeholder="Buscar por e-mail, nome ou organização"><select id="subscriptionStatus" aria-label="Filtrar situação do acesso"><option value="">Todas as situações</option><option value="active">Ativas</option><option value="trial">Em teste</option><option value="expired">Vencidas</option><option value="pending">Pendentes</option><option value="cancelled">Canceladas</option><option value="review">Revisar</option><option value="none">Sem assinatura</option></select></div>
+<div class="table-wrap"><table><thead><tr><th>Usuário</th><th>Plano</th><th>Situação do acesso</th><th>Status do pagamento</th><th>Vencimento do acesso</th><th>Ações</th></tr></thead><tbody id="subscriptionRows"></tbody></table></div>
 </section>
 
 <section id="catalog" class="panel" hidden>
@@ -50,11 +50,11 @@
 </div>
 </main>
 
-<dialog id="subscriptionDialog"><form method="dialog" id="subscriptionForm"><button class="close" value="cancel">×</button><h2>Gerir assinatura local</h2><input type="hidden" name="user_id"><p id="subscriptionDialogUser"></p>
+<dialog id="subscriptionDialog"><form method="dialog" id="subscriptionForm"><button type="button" id="closeSubscription" class="close" aria-label="Fechar">×</button><h2>Gerir assinatura local</h2><input type="hidden" name="user_id"><p id="subscriptionDialogUser"></p>
 <label>Plano<select name="plan"><option value="essencial">Essencial</option><option value="estrategico">Estratégico</option></select></label>
 <label>Status<select name="status"><option value="trial">Trial</option><option value="active">Ativo</option><option value="pending">Pendente</option><option value="expired">Expirado</option><option value="cancelled">Cancelado</option></select></label>
-<label>Acesso até<input name="access_until" type="datetime-local"></label>
-<div class="dialog-actions"><button value="cancel" class="ghost">Cancelar</button><button id="saveSubscription" value="default">Salvar</button></div></form></dialog>
+<label>Vencimento do acesso (horário de Recife)<input name="access_until" type="datetime-local" step="1"></label><p class="hint">Esta data determina o prazo do acesso local, não o vencimento de cobrança do Akilli Pay.</p>
+<div class="dialog-actions"><button type="button" id="cancelSubscription" class="ghost">Cancelar</button><button id="saveSubscription" value="default">Salvar</button></div></form></dialog>
 
 <dialog id="candidateDialog"><form method="dialog" id="candidateForm"><button class="close" value="cancel">×</button><h2>Revisar e publicar candidato</h2><input type="hidden" name="url">
 <div class="form-grid">
@@ -72,4 +72,4 @@
 <label class="wide">Notas administrativas<textarea name="notes"></textarea></label>
 </div><div class="dialog-actions"><button value="cancel" class="ghost">Cancelar</button><button id="publishCandidate" value="default">Publicar no Radar</button></div></form></dialog>
 <div id="toast" role="status"></div>
-<script type="module" src="./admin.js?v=20261220-prazos"></script></body></html>
+<script type="module" src="./admin.js?v=20261223-assinaturas"></script></body></html>

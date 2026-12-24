@@ -1,7 +1,7 @@
 import {areas} from './interests.js';
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.4';
 const db=createClient('https://rsikhxobeadkersjrzlg.supabase.co','sb_publishable_8v67ZLA2SZAFkus8eastTQ_wHsvZf4b');
-const $=id=>document.getElementById(id);const MASTER_EMAIL='akillibrasil@gmail.com';let subscriptions=[],queue=[],opportunities=[],vouchers=[],redemptions=[],catalogMode='queue';
+const $=id=>document.getElementById(id);const MASTER_EMAIL='akillibrasil@gmail.com';let subscriptions=[],queue=[],opportunities=[],vouchers=[],redemptions=[],catalogMode='queue',dashboardData=null,subscriptionsLoaded=false;
 function toast(t){$('toast').textContent=t;setTimeout(()=>{if($('toast').textContent===t)$('toast').textContent=''},3500)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function dt(v){return v?new Date(v).toLocaleString('pt-BR',{timeZone:'America/Recife'}):'—'}
@@ -14,9 +14,65 @@ function authMessage(error){const m=String(error?.message||error||'');if(/invali
 function updateMasterActivation(){const email=String($('loginForm').elements.email.value||'').trim().toLowerCase();$('masterActivation').hidden=email!==MASTER_EMAIL}
 async function api(action,data={}){const r=await db.functions.invoke('radar-admin',{body:{action,...data}});if(r.error)throw Error(r.data?.error||r.error.message);if(r.data?.error)throw Error(r.data.error);return r.data}
 async function bootstrap(){const {data:{session}}=await db.auth.getSession();if(!session){$('loginBox').hidden=false;$('adminApp').hidden=true;return}try{const me=await api('me');$('loginBox').hidden=true;$('adminApp').hidden=false;$('adminIdentity').textContent=(me.email||'Administrador')+' · '+me.role;await Promise.all([loadDashboard(),loadSubscriptions(),loadCatalog(),loadVouchers()])}catch(e){$('loginBox').hidden=false;$('adminApp').hidden=true;$('loginMsg').textContent=e.message==='forbidden'?'Esta conta não possui acesso administrativo.':e.message}}
-async function loadDashboard(){const d=await api('dashboard');const labels=[['Usuários',d.users],['Ativos',d.active],['Em teste',d.trials],['Editais abertos',d.open],['Fila coletada',d.queued],['Vouchers ativos',d.vouchers]];$('metrics').innerHTML=labels.map(x=>'<div class="metric"><span>'+esc(x[0])+'</span><strong>'+esc(x[1])+'</strong></div>').join('')}
-async function loadSubscriptions(){subscriptions=(await api('list-subscriptions')).items;renderSubscriptions()}
-function renderSubscriptions(){const term=$('subscriptionSearch').value.toLowerCase();const rows=subscriptions.filter(x=>[x.email,x.profile?.full_name,x.profile?.organization].join(' ').toLowerCase().includes(term));$('subscriptionRows').innerHTML=rows.map(x=>{const s=x.subscription||{},c=x.checkout||{},inv=x.latest_invoice||{};const paid=c.payment_status||inv.status||'—';const provider=!!s.provider_id;return '<tr><td><b>'+esc(x.email)+'</b><small>'+esc(x.profile?.full_name||'Sem perfil')+(x.profile?.organization?' · '+esc(x.profile.organization):'')+'</small></td><td>'+esc(s.plan||'—')+'<small>'+esc(s.provider_id||'local')+'</small></td><td><span class="tag '+esc(s.status||'')+'">'+esc(s.status||'sem assinatura')+'</span></td><td><span class="tag '+esc(paid)+'">'+esc(paid)+'</span><small>'+esc(c.voucher_code?('voucher '+c.voucher_code):'')+'</small></td><td>'+esc(s.access_until?dt(s.access_until):(s.status==='active'?'Contínuo':'—'))+'</td><td><div class="actions">'+(provider?'<button data-sync="'+x.id+'">Sincronizar Pay</button>':'<button data-edit="'+x.id+'">Editar</button><button data-extend="'+x.id+'">+7 dias</button>')+'</div></td></tr>'}).join('')||'<tr><td colspan="6">Nenhum usuário encontrado.</td></tr>'}
+// Status efetivo é calculado com a data atual, sem alterar a autorização ou a cobrança.
+const accessLabels={active:'Ativa',trial:'Em teste',expired:'Vencida',pending:'Pendente',cancelled:'Cancelada',review:'Revisar',none:'Sem assinatura'};
+function effectiveAccess(x,now=Date.now()){
+ const s=x.subscription||{},c=x.checkout||{};
+ if(s.status==='cancelled')return 'cancelled';
+ if(s.status==='expired')return 'expired';
+ if(s.status==='pending')return 'pending';
+ if(s.status==='active'||s.status==='trial'){
+   if(s.access_until){const ms=Date.parse(s.access_until);if(!Number.isFinite(ms))return 'review';return ms<=now?'expired':s.status}
+   if(s.status==='trial')return 'review';
+   return 'active'; // Acesso sem data local pode ser gerido pelo provedor.
+ }
+ return c.state&&['open','awaiting_payment','proof_under_review'].includes(c.state)?'pending':'none';
+}
+function payInfo(x){
+ const c=x.checkout||{},inv=x.latest_invoice||{};
+ if(c.state==='proof_under_review')return {key:'pending',text:'Comprovante em análise'};
+ const v=c.payment_status||inv.status||'';
+ const map={paid:['paid','Pago'],confirmed:['paid','Pago'],waived:['paid','Isento'],pending:['pending','Pendente'],issued:['pending','Cobrança emitida'],awaiting_payment:['pending','Aguardando pagamento'],overdue:['expired','Em atraso'],cancelled:['cancelled','Cancelado'],not_issued:['none','Não emitido'],failed:['expired','Falhou'],refunded:['cancelled','Estornado']};
+ const entry=map[v]||['none',v||'Sem registro'];
+ return {key:entry[0],text:entry[1]};
+}
+function accessExpiryText(x){
+ const s=x.subscription||{};
+ if(s.access_until)return dt(s.access_until);
+ if(s.status==='active'&&s.provider_id)return 'Gerenciado pelo Akilli Pay';
+ if(s.status==='active'||s.status==='trial')return 'Sem data definida';
+ return '—';
+}
+function recifeInput(v){
+ if(!v)return '';
+ const d=new Date(v);if(!Number.isFinite(d.getTime()))return '';
+ const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Recife',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(d).map(p=>[p.type,p.value]));
+ return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute+':'+parts.second;
+}
+function recifeISO(v){if(!v)return null;const d=new Date(v+'-03:00');if(!Number.isFinite(d.getTime()))throw Error('Data de vencimento inválida.');return d.toISOString()}
+function renderMetrics(){
+ if(!dashboardData)return;
+ const d=dashboardData,counts={active:0,trial:0,expired:0};if(subscriptionsLoaded){const now=Date.now();subscriptions.forEach(x=>{const k=effectiveAccess(x,now);if(k in counts)counts[k]++})}
+ const labels=[['Usuários',d.users],['Ativas',subscriptionsLoaded?counts.active:'…'],['Em teste',subscriptionsLoaded?counts.trial:'…'],['Vencidas',subscriptionsLoaded?counts.expired:'…'],['Editais abertos',d.open],['Fila coletada',d.queued],['Vouchers ativos',d.vouchers]];
+ $('metrics').innerHTML=labels.map(x=>'<div class="metric"><span>'+esc(x[0])+'</span><strong>'+esc(x[1])+'</strong></div>').join('');
+}
+async function loadDashboard(){dashboardData=await api('dashboard');renderMetrics()}
+async function loadSubscriptions(){subscriptions=(await api('list-subscriptions')).items;subscriptionsLoaded=true;renderSubscriptions()}
+function renderSubscriptions(){
+ const term=$('subscriptionSearch').value.toLowerCase(),filter=$('subscriptionStatus').value,now=Date.now();
+ const counts={active:0,trial:0,expired:0,pending:0,cancelled:0,review:0,none:0};
+ const entries=subscriptions.map(x=>({x,status:effectiveAccess(x,now)}));entries.forEach(e=>counts[e.status]++);
+ $('subscriptionSummary').textContent=counts.active+' ativas · '+counts.trial+' em teste · '+counts.expired+' vencidas · '+counts.pending+' pendentes · '+counts.cancelled+' canceladas · '+counts.review+' para revisar · '+counts.none+' sem assinatura';
+ const rows=entries.filter(({x,status})=>(!filter||status===filter)&&[x.email,x.profile?.full_name,x.profile?.organization].join(' ').toLowerCase().includes(term));
+ $('subscriptionRows').innerHTML=rows.map(({x,status})=>{
+ const s=x.subscription||{},c=x.checkout||{},inv=x.latest_invoice||{},pay=payInfo(x),provider=!!s.provider_id;
+ const localActions='<button data-edit="'+esc(x.id)+'">Editar</button>'+(['trial','expired'].includes(status)?'<button data-extend="'+esc(x.id)+'">+7 dias de teste</button>':'');
+ const syncAction=c.provider_id?'<button data-sync="'+esc(x.id)+'">Sincronizar Pay</button>':'';
+ const note=provider&&!s.access_until?' <small>Sem vencimento local; verificação pelo Pay.</small>':(s.status==='active'&&!s.access_until?'<small>Revisar prazo local.</small>':'');
+ return '<tr><td><b>'+esc(x.email)+'</b><small>'+esc(x.profile?.full_name||'Sem perfil')+(x.profile?.organization?' · '+esc(x.profile.organization):'')+'</small></td><td>'+esc(s.plan||'—')+'<small>'+esc(provider?'Akilli Pay':'Local')+'</small></td><td><span class="tag '+esc(status)+'">'+esc(accessLabels[status])+'</span>'+(s.status==='trial'&&status==='expired'?'<small>Teste encerrado</small>':'')+'</td><td><span class="tag '+esc(pay.key)+'">'+esc(pay.text)+'</span>'+(inv.due_at?'<small>Venc. última cobrança: '+esc(new Date(inv.due_at).toLocaleDateString('pt-BR',{timeZone:'America/Recife'}))+'</small>':'')+(c.last_success_at?'<small>Pay conferido: '+esc(dt(c.last_success_at))+'</small>':'')+(c.voucher_code?'<small>Voucher '+esc(c.voucher_code)+'</small>':'')+'</td><td>'+esc(accessExpiryText(x))+note+'</td><td><div class="actions">'+(provider?syncAction:localActions+syncAction)+'</div></td></tr>'
+ }).join('')||'<tr><td colspan="6">Nenhum usuário encontrado.</td></tr>';
+ renderMetrics();
+}
 async function loadCatalog(){const d=await api('list-catalog');queue=d.queue;opportunities=d.opportunities;renderCatalog()}
 function qTitle(x){return x.payload?.title||x.candidate?.title||x.candidate?.name||x.url}
 function renderCatalog(){const term=$('catalogSearch').value.toLowerCase(),status=$('catalogStatus').value;const data=catalogMode==='queue'?queue:opportunities;const filtered=data.filter(x=>{const blob=catalogMode==='queue'?[qTitle(x),x.url,x.reason,x.status].join(' '):[x.title,x.institution,x.official_url,x.status].join(' ');return blob.toLowerCase().includes(term)&&(!status||x.status===status)});$('catalogSummary').textContent=queue.length+' itens coletados preservados · '+queue.filter(x=>x.status==='rejected').length+' rejeitados · '+opportunities.length+' oportunidades publicadas/registradas';$('catalogList').innerHTML=filtered.map(x=>catalogMode==='queue'?renderQueueCard(x):renderOpportunityCard(x)).join('')||'<div class="card">Nenhum item neste filtro.</div>'}
@@ -55,10 +111,11 @@ $('activateMaster').onclick=async()=>{const f=new FormData($('loginForm')),email
 $('logout').onclick=async()=>{await db.auth.signOut();location.reload()};
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-pressed','false'));b.setAttribute('aria-pressed','true');for(const id of ['subscriptions','catalog','vouchers','feedbacks'])$(id).hidden=id!==b.dataset.tab;if(b.dataset.tab==='feedbacks')loadFeedback()});
 document.querySelectorAll('.subtabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.subtabs button').forEach(x=>x.setAttribute('aria-pressed','false'));b.setAttribute('aria-pressed','true');catalogMode=b.dataset.catalog;renderCatalog()});
-$('subscriptionSearch').oninput=renderSubscriptions;$('catalogSearch').oninput=renderCatalog;$('catalogStatus').onchange=renderCatalog;
+$('subscriptionSearch').oninput=renderSubscriptions;$('subscriptionStatus').onchange=renderSubscriptions;$('catalogSearch').oninput=renderCatalog;$('catalogStatus').onchange=renderCatalog;
 $('refreshSubscriptions').onclick=()=>loadSubscriptions().catch(e=>toast(e.message));$('refreshCatalog').onclick=()=>loadCatalog().catch(e=>toast(e.message));$('refreshVouchers').onclick=()=>loadVouchers().catch(e=>toast(e.message));
-$('subscriptionRows').onclick=async e=>{const sync=e.target.dataset.sync,extend=e.target.dataset.extend,edit=e.target.dataset.edit;try{if(sync){e.target.disabled=true;await api('sync-subscription',{user_id:sync});await Promise.all([loadSubscriptions(),loadDashboard()]);toast('Assinatura sincronizada.')}if(extend){await api('extend-trial',{user_id:extend,days:7});await loadSubscriptions();toast('Teste estendido por 7 dias.')}if(edit){const x=subscriptions.find(i=>i.id===edit),s=x.subscription||{};const f=$('subscriptionForm');f.elements.user_id.value=edit;f.elements.plan.value=s.plan||'essencial';f.elements.status.value=s.status||'trial';f.elements.access_until.value=localInput(s.access_until);$('subscriptionDialogUser').textContent=x.email;$('subscriptionDialog').showModal()}}catch(err){toast(err.message)}finally{if(sync)e.target.disabled=false}};
-$('subscriptionForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('set-local-subscription',{user_id:f.get('user_id'),plan:f.get('plan'),status:f.get('status'),access_until:f.get('access_until')?new Date(f.get('access_until')).toISOString():null});$('subscriptionDialog').close();await loadSubscriptions();toast('Assinatura atualizada.')}catch(err){toast(err.message)}};
+$('subscriptionRows').onclick=async e=>{const sync=e.target.dataset.sync,extend=e.target.dataset.extend,edit=e.target.dataset.edit;try{if(sync){e.target.disabled=true;await api('sync-subscription',{user_id:sync});await Promise.all([loadSubscriptions(),loadDashboard()]);toast('Assinatura sincronizada.')}if(extend){await api('extend-trial',{user_id:extend,days:7});await loadSubscriptions();toast('Teste estendido por 7 dias.')}if(edit){const x=subscriptions.find(i=>i.id===edit),s=x.subscription||{};const f=$('subscriptionForm');f.elements.user_id.value=edit;f.elements.plan.value=s.plan||'essencial';f.elements.status.value=s.status||'trial';f.elements.access_until.value=recifeInput(s.access_until);$('subscriptionDialogUser').textContent=x.email;$('subscriptionDialog').showModal()}}catch(err){toast(err.message)}finally{if(sync)e.target.disabled=false}};
+$('closeSubscription').onclick=$('cancelSubscription').onclick=()=>$('subscriptionDialog').close();
+$('subscriptionForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('set-local-subscription',{user_id:f.get('user_id'),plan:f.get('plan'),status:f.get('status'),access_until:recifeISO(f.get('access_until'))});$('subscriptionDialog').close();await loadSubscriptions();toast('Assinatura atualizada.')}catch(err){toast(err.message)}};
 $('catalogList').onclick=async e=>{if(e.target.dataset.review)openCandidate(e.target.dataset.review);if(e.target.dataset.oppStatus){try{await api('set-opportunity-status',{id:e.target.dataset.oppStatus,status:e.target.dataset.status});await Promise.all([loadCatalog(),loadDashboard()]);toast('Status atualizado.')}catch(err){toast(err.message)}}};
 $('candidateForm').elements.deadline_precision.onchange=e=>setDeadlineForm($('candidateForm'),e.target.value);
 $('candidateForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),arr=n=>String(f.get(n)||'').split(',').map(x=>x.trim()).filter(Boolean);const interests=f.getAll('interests').filter(value=>areas.includes(value));

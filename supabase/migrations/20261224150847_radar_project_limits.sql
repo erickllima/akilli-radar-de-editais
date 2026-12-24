@@ -1,3 +1,4 @@
+set local lock_timeout='5s';
 -- The profile is the first project; only extras live in radar_projects.
 create table private.radar_project_quota_guard (
  user_id uuid primary key references public.profiles(user_id) on delete cascade,

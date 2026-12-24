@@ -39,7 +39,7 @@ for(const [label,wanted] of [
 test('dashboard binds support filter and displays practical benefit and cost',()=>{
  assert.match(html,/data-filter="support"[^>]*aria-pressed="false"[\s\S]{0,400}Programas de apoio/);
  assert.match(html,/Fomento financeiro<\/button>/);
- assert.match(html,/app.js\?v=20261220-prazos/);
+ assert.match(html,/app.js\?v=20261222-limite-projetos/);
  assert.match(app,/matchesResourceFilter\(activeFilter,x\)/);
  assert.match(app,/support\?\['Benefício',x.resource_type\]/);
  assert.match(app,/support\?'Custo ou contrapartida'/);

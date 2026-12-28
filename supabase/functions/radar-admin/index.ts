@@ -107,8 +107,8 @@ Deno.serve(async req=>{
      const [users,active,trials,open,rejected,queued,vouchers]=await Promise.all([
        db.auth.admin.listUsers({page:1,perPage:1}).then(r=>{if(r.error)throw r.error;return r.data.total||r.data.users.length}),
        count("subscriptions",q=>q.eq("status","active")),count("subscriptions",q=>q.eq("status","trial")),
-       count("opportunities",q=>q.eq("status","open")),count("radar_ingestion_queue",q=>q.eq("status","rejected")),
-       count("radar_ingestion_queue"),count("discount_vouchers",q=>q.eq("active",true))
+       count("opportunities",q=>q.eq("status","open")),count("radar_ingestion_queue",q=>q.eq("status","rejected").is("excluded_at",null)),
+       count("radar_ingestion_queue",q=>q.is("excluded_at",null)),count("discount_vouchers",q=>q.eq("active",true))
      ]);
      return reply({users,active,trials,open,rejected,queued,vouchers});
    }
@@ -141,8 +141,18 @@ Deno.serve(async req=>{
      ]);if(queue.error)throw queue.error;if(opps.error)throw opps.error;
      return reply({queue:queue.data||[],opportunities:opps.data||[]});
    }
+   if(body.action==="exclude-opportunity"){
+     if(body.confirm!==true)throw new Error("confirmation_required");
+     const url=body.url==null?null:clean(body.url,4000), id=body.id==null?null:clean(body.id,60);
+     if((url==null)===(id==null)||(url!=null&&!https(url))||(id!=null&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))throw new Error("invalid_exclusion_target");
+     const r=await db.rpc("radar_admin_exclude",{p_url:url,p_id:id,p_actor:admin.user.id});
+     if(r.error)throw new Error(r.error.message);return reply(r.data);
+   }
    if(body.action==="publish-candidate"){
      const url=https(body.url);if(!url)throw new Error("invalid_queue_url");
+     const candidate=await db.from("radar_ingestion_queue").select("excluded_at").eq("url",url).maybeSingle();if(candidate.error)throw candidate.error;
+     if(!candidate.data)throw new Error("candidate_not_found");
+     if(candidate.data.excluded_at)throw new Error("opportunity_excluded_by_admin");
      const data=opportunityPayload(body.opportunity||{});
      if(!data.title||!data.institution||!data.theme||!data.resource_type)throw new Error("required_fields_missing");
      const saved=await db.from("opportunities").upsert(data,{onConflict:"source_key"}).select("id").single();if(saved.error)throw saved.error;
@@ -156,6 +166,8 @@ Deno.serve(async req=>{
    if(body.action==="set-opportunity-status"){
      const status=clean(body.status,30);if(!allowedOppStatus.has(status))throw new Error("invalid_status");
      const id=clean(body.id,60);
+     const existing=await db.from("opportunities").select("excluded_at").eq("id",id).maybeSingle();if(existing.error)throw existing.error;
+     if(!existing.data)throw new Error("opportunity_not_found");if(existing.data.excluded_at)throw new Error("opportunity_excluded_by_admin");
      if(status==="open"){const row=await db.from("opportunities").select("deadline,deadline_precision,status").eq("id",id).maybeSingle();if(row.error)throw row.error;if(row.data?.deadline==null&&row.data?.status!=="open")throw new Error("undated_open_verification_required");}
      const u=await db.from("opportunities").update({status}).eq("id",id);if(u.error)throw u.error;return reply({ok:true});
    }

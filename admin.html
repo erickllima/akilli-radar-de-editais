@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#202832"><meta name="akilli-radar-build" content="20261223-assinaturas"><title>Administração — Akilli Radar</title>
-<link rel="stylesheet" href="./admin.css?v=20261223-assinaturas"></head>
+<meta name="theme-color" content="#202832"><meta name="akilli-radar-build" content="20261228-exclusao"><title>Administração — Akilli Radar</title>
+<link rel="stylesheet" href="./admin.css?v=20261228-exclusao"></head>
 <body>
 <header><a class="brand" href="./"><img src="./logo.png" alt="Akilli Brasil"><span>RADAR DE EDITAIS <b>ADMIN</b></span></a><a class="back" href="./">← Voltar ao Radar</a></header>
 <main>
@@ -26,7 +26,7 @@
 <div class="panel-head"><div><h2>Catálogo completo</h2><p>Inclui candidatos coletados, rejeitados, em revisão e oportunidades publicadas.</p></div><button id="refreshCatalog" class="ghost">Atualizar</button></div>
 <div class="catalog-summary" id="catalogSummary"></div>
 <div class="subtabs"><button data-catalog="queue" aria-pressed="true">Coletados</button><button data-catalog="published">Publicados</button></div>
-<div class="toolbar"><input id="catalogSearch" type="search" placeholder="Buscar título, instituição, URL ou motivo"><select id="catalogStatus"><option value="">Todos os status</option><option>pending</option><option>review</option><option>validated</option><option>approved</option><option>rejected</option><option>published</option><option>open</option><option>closed</option><option>suspended</option></select></div>
+<div class="toolbar"><input id="catalogSearch" type="search" placeholder="Buscar título, instituição, URL ou motivo"><select id="catalogStatus"><option value="">Todos os status</option><option>pending</option><option>review</option><option>validated</option><option>approved</option><option>rejected</option><option>published</option><option value="excluded">Excluídos</option><option>scheduled</option><option>open</option><option>closed</option><option>suspended</option></select></div>
 <div id="catalogList" class="cards"></div>
 </section>
 
@@ -72,4 +72,4 @@
 <label class="wide">Notas administrativas<textarea name="notes"></textarea></label>
 </div><div class="dialog-actions"><button value="cancel" class="ghost">Cancelar</button><button id="publishCandidate" value="default">Publicar no Radar</button></div></form></dialog>
 <div id="toast" role="status"></div>
-<script type="module" src="./admin.js?v=20261223-assinaturas"></script></body></html>
+<script type="module" src="./admin.js?v=20261228-exclusao"></script></body></html>

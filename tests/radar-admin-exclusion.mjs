@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import fs from "node:fs";
+const source=fs.readFileSync(new URL("../admin.js",import.meta.url),"utf8");
+const getLine=prefix=>source.split("\n").find(x=>x.startsWith(prefix));
+const calls=[],toasts=[];
+const els={catalogSearch:{value:""},catalogStatus:{value:""},catalogSummary:{},catalogList:{}};
+const ctx=vm.createContext({Date,window:{confirm:()=>false},$:(id)=>els[id],esc:s=>String(s??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll('"',"&quot;"),dt:()=> "28/12/2026",adminDeadline:()=> "teste",queue:[{url:"https://example.invalid/a",status:"review",candidate:{title:"Teste"}},{url:"https://example.invalid/b",status:"rejected",candidate:{title:"Excluída"},excluded_at:"2026-12-28"}],opportunities:[{id:"id",title:"Publicado",status:"open"},{id:"excluded",title:"Excluído",status:"revoked",excluded_at:"2026-12-28"}],catalogMode:"queue",api:async(...args)=>calls.push(args),loadCatalog:async()=>{},loadDashboard:async()=>{},toast:t=>toasts.push(t),openCandidate:()=>{throw Error("unexpected")},console});
+for(const prefix of ["function qTitle","function renderCatalog","function renderQueueCard","function renderOpportunityCard","$('catalogList').onclick="])vm.runInContext(getLine(prefix),ctx);
+vm.runInContext("renderCatalog()",ctx);assert.match(els.catalogList.innerHTML,/data-exclude-url/);assert.doesNotMatch(els.catalogList.innerHTML,/Excluída/);
+els.catalogStatus.value="excluded";vm.runInContext("renderCatalog()",ctx);assert.match(els.catalogList.innerHTML,/Excluída/);assert.doesNotMatch(els.catalogList.innerHTML,/data-review|data-exclude-url/);
+ctx.catalogMode="published";els.catalogStatus.value="";vm.runInContext("renderCatalog()",ctx);assert.match(els.catalogList.innerHTML,/data-exclude-id/);assert.doesNotMatch(els.catalogList.innerHTML,/data-exclude-id="excluded"/);
+const queueButton={dataset:{excludeUrl:"https://example.invalid/a"},disabled:false,closest(){return this}};
+await els.catalogList.onclick({target:queueButton});assert.equal(calls.length,0);
+ctx.window.confirm=()=>true;await els.catalogList.onclick({target:queueButton});assert.equal(calls[0][0],"exclude-opportunity");assert.equal(calls[0][1].url,queueButton.dataset.excludeUrl);assert.equal(calls[0][1].confirm,true);assert.equal(queueButton.disabled,false);assert.equal(toasts.at(-1),"Oportunidade excluída.");
+const oppButton={dataset:{excludeId:"id"},disabled:false,closest(){return this}};await els.catalogList.onclick({target:oppButton});assert.equal(calls[1][1].id,"id");assert.equal(calls[1][1].url,null);
+console.log("14 assertions passed: default filter, exclusion history, cancel, confirm, queue and catalog actions.");

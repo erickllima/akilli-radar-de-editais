@@ -87,7 +87,7 @@ class DailyTest(unittest.TestCase):
   root=base+"/memp/pt-br"
   idx=root+"/editais"
   src={"source":"ministerios","institution":"Ministérios federais","hosts":["www.gov.br"],"listing":directory}
-  pages={directory:f'<a href="http://www.gov.br/memp/pt-br/">Ministério do Empreendedorismo</a><a href="{base}/other/pt-br">Outra instituição</a>',root:f'<a href="{idx}">Editais</a>',idx:f'<a href="{idx}/edital-nav">Edital de menu</a><main><a href="{idx}/edital-no-1">Edital 1</a><a href="{idx}/edital-no-1?share=1">Edital 1</a><a href="{idx}/edital-no-2-2023">Edital antigo</a><a href="{idx}/edital-resultado">Resultado</a><a href="https://evil.test/edital">Edital externo</a></main>'}
+  pages={directory:f'<a href="http://www.gov.br/memp/pt-br/">Ministério do Empreendedorismo</a><a href="{base}/other/pt-br">Outra instituição</a>',root:f'<a href="{idx}">Editais</a>',idx:f'<a href="{idx}/edital-nav">Edital de menu</a><main><a href="{idx}/edital-no-1">Edital 1</a><a href="{idx}/edital-no-1?share=1">Edital 1</a><a href="{idx}/edital-no-2-2023">Edital antigo</a><a href="{idx}/edital-resultado">Resultado</a><a href="{idx}/edital-archive.zip">Edital arquivo</a><a href="https://evil.test/edital">Edital externo</a></main>'}
   def req(url,**kw):return pages[url].encode(),url,"text/html"
   with patch("daily.request",side_effect=req):
    rows,status,why=daily.discover_ministries(src,dt.date(2026,12,29))

@@ -73,6 +73,14 @@ class DailyTest(unittest.TestCase):
   self.assertEqual(len(rows),1);self.assertEqual(len(req.call_args_list),3)
   for call in req.call_args_list:self.assertIn("EXPIRACAO_PROG_",call.args[0]);self.assertNotIn("PROG_NAO_EXPIRADO",call.args[0])
   self.assertEqual(rows[0]["url"],"https://example.com/todos-programas?id_programa=100")
+ def test_transferegov_preserves_successful_pages_when_other_expiry_fails(self):
+  src={"source":"transferegov","institution":"TransfereGov","hosts":["example.com"],"listing":"https://example.com/todos-programas"}
+  d={"id_programa":100,"nome_programa":"Educação","sit_programa":"DISPONIBILIZADO","qualificacao_proposta":"Proposta Voluntária","dt_prog_ini_receb_prop":"2026-12-01","dt_prog_fim_receb_prop":"2027-01-01"}
+  with patch("daily.get_json",side_effect=[{"data":[d],"total_pages":1},TimeoutError("timeout"),{"data":[],"total_pages":1}]),patch("daily.now",return_value=self.when()):
+   rows,status,why=daily.discover_transferegov(src,dt.date(2026,12,29),True)
+  self.assertEqual(len(rows),1);self.assertEqual(status,"partial");self.assertIn("EXPIRACAO_PROG_PROX",why)
+  with patch("daily.get_json",side_effect=TimeoutError("timeout")):
+   with self.assertRaises(RuntimeError):daily.discover_transferegov(src,dt.date(2026,12,29),True)
  def test_pncp_empty_modality_keeps_valid_results(self):
   with patch("daily.get_json",side_effect=[{"data":[self.sample()],"totalPaginas":1},{"data":[],"totalPaginas":0}]) as req:
    rows,status,_=daily.discover_pncp({},dt.date(2026,12,29),True)

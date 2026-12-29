@@ -167,6 +167,14 @@ def ministry_links(raw, final, main_only=False):
         if title:result[url]=title
     return list(result.items())
 
+# Official index locations found in the ministries' own published pages.
+MINISTRY_INDEXES={
+    "mcom":"/acesso-a-informacao/participacao-social/audiencias-publicas/editais-de-chamamento-publico",
+    "mpa":"/acesso-a-informacao/editais-de",
+    "fazenda":"/acesso-a-informacao/participacao-social/editais-de-chamamento-publico",
+    "transportes":"/acesso-a-informacao/editais-de-chamamento-publico",
+    "turismo":"/acesso-a-informacao/participacao-social/chamadas-publicas-e-selecoes",
+}
 def discover_ministries(src,day):
     """Discover official ministry directories and their main-content calls (bounded)."""
     raw,final,_=request(src["listing"],hosts=src["hosts"],retries=2)
@@ -192,11 +200,14 @@ def discover_ministries(src,day):
             return bool(re.search(r"^(?:\d+(?:-\d+)*-)?(?:editais(?:-de-selecao|-de-chamamento-publico|-e-chamamentos-publicos|-chamamentos-publicos|-abertos|-em-selecao|-\d{4})?|chamamentos-publicos|selecoes-e-chamadas-publicas|inscricoes-abertas|(?:20\d{2}))$",slug,re.I) or norm(label) in ("editais","editais abertos","editais de chamamento público","chamamentos públicos","editais e comunicados","editais memp","editais de chamamento","editais e chamamentos públicos"))
         try:
             available={u:l for u,l in read(root) if eligible(u,l) and listing(u,l)}
-        except Exception as exc:return name,[],[],["Página principal: "+str(exc)[:100]]
+        except Exception as exc:
+            available={};errors.append("Página principal: "+str(exc)[:100])
+        slug=urllib.parse.urlsplit(root).path.split("/")[1]
+        if slug in MINISTRY_INDEXES:available[root+MINISTRY_INDEXES[slug]]="Índice oficial de chamamentos"
         # Prefer open calls and current year directories; never treat menus as calls.
         rank=lambda p:(0 if re.search(r"abert|"+str(day.year),p[0]) else 1,len(p[0]),p[0])
         indexes=sorted(available.items(),key=rank)[:3]
-        if not indexes:return name,[],[],["Índice de chamadas não localizado na página principal"]
+        if not indexes:return name,[],[],errors+["Índice de chamadas não localizado na página principal"]
         if len(available)>len(indexes):errors.append(f"{len(available)-len(indexes)} índices adicionais não consultados")
         seen=set()
         for depth in (0,1):
@@ -271,7 +282,54 @@ def discover_dou(src,day,sample=False):
     print(json.dumps({"dou_coverage":report},ensure_ascii=False),flush=True)
     if not ok:raise RuntimeError("DOU: nenhuma edição consultada")
     return sorted(found.values(),key=lambda c:c["dou_notice_only"]),"partial",f"DOU Seção 3 regular/extra: {ok}/{len(pairs)} consultas, {sum(r.get('articles',0) for r in report)} registros lidos; janela {days} dias e editais anteriores não exauridos"
+def sebrae_public_page(url, mode):
+    """Render only an official public catalog/detail, without login or private APIs."""
+    from playwright.sync_api import sync_playwright
+    allowed=["programas.sebraestartups.com.br"]
+    if not host_ok(url,allowed):raise ValueError("Sebrae: origem inválida")
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(headless=True)
+        try:
+            page=browser.new_page()
+            page.goto(url,wait_until="domcontentloaded",timeout=45_000)
+            if mode=="index":
+                page.get_by_text(re.compile(r"\d+\s+programas encontrados")).first.wait_for(timeout=45_000)
+                body=page.locator("body").inner_text(timeout=10_000)
+                count=int(re.search(r"(\d+)\s+programas encontrados",body).group(1))
+                if count:
+                    page.locator('a[href*="/in/"]').first.wait_for(timeout=30_000)
+                    # A virtual list may show fewer cards: keep observed rows, report partial.
+                    try:page.wait_for_function("(n)=>document.querySelectorAll('a[href*=\"/in/\"]').length >= n",arg=count,timeout=15_000)
+                    except Exception:pass
+                items=page.locator('a[href*="/in/"]').evaluate_all("(els)=>els.map(a=>({url:a.href,text:a.innerText,card:a.parentElement.innerText}))")
+                if not host_ok(page.url,allowed):raise ValueError("Sebrae: redirecionamento externo")
+                return count,items
+            page.get_by_text("Sobre o programa",exact=True).first.wait_for(timeout=45_000)
+            page.get_by_text("Período de inscrição",exact=True).first.wait_for(timeout=30_000)
+            if not host_ok(page.url,allowed):raise ValueError("Sebrae: redirecionamento externo")
+            return page.url,page.locator("body").inner_text(timeout=10_000)
+        finally:browser.close()
+def sebrae_candidates(src,items):
+    found={}
+    for r in items:
+        u=str(r.get("url") or "")
+        match=re.fullmatch(r"https://programas\.sebraestartups\.com\.br/in/(\d{10,17}x\d{10,25})/?",u)
+        if not match or norm(r.get("text") or "")!="acessar programa":continue
+        lines=[x.strip() for x in str(r.get("card") or "").splitlines() if x.strip()]
+        if len(lines)<4 or not lines[0].upper().startswith("SEBRAE"):continue
+        title=lines[1];id=match.group(1);deadline=next((x for x in lines if re.fullmatch(r"\d{2}/\d{2}/20\d{2}",x)),None)
+        if not deadline:continue
+        non_call=bool(re.search(r"cadastro de .*interessad|lista de interesse|mapeamento|consulta pública|empresas aprovadas|catálogo de negócios",norm(" ".join(lines))))
+        canonical="https://programas.sebraestartups.com.br/in/"+id
+        found[canonical]={"source":src["source"],"institution":lines[0],"hosts":src["hosts"],"url":canonical,"title":title[:250],"kind":"html","sebrae_card_deadline":deadline,"sebrae_non_call":non_call}
+    return list(found.values())
+def discover_sebrae(src,day):
+    count,items=sebrae_public_page(src["listing"],"index")
+    rows=sebrae_candidates(src,items)
+    if count and not rows:raise ValueError("Sebrae: catálogo renderizado sem links válidos")
+    return sorted(rows,key=lambda c:c["sebrae_non_call"]),"partial",f"Catálogo público renderizado: {len(rows)}/{count} fichas; regras e datas individuais obrigatórias"
 def discover_html(src,day):
+    if src["source"]=="sebrae-startups":return discover_sebrae(src,day)
     if src["source"]=="facepe":return discover_facepe(src,day)
     if src["source"]=="cnpq":return discover_cnpq(src,day)
     if src["source"]=="fapesp":return discover_fapesp(src,day)
@@ -349,10 +407,16 @@ class Runner:
             d=get_json(c["evidence_url"],["pncp.gov.br"])
             row,decision,reason=pncp_extract(c,d,now())
             self.submit(c,row,decision,reason,[{"source":c["evidence_url"],"data":d}]);return
+        if c.get("sebrae_non_call"):
+            self.submit(c,None,"review","Sebrae: possível mapeamento, catálogo ou consulta, não seleção confirmada",[]);return
         if c.get("dou_notice_only"):
             self.submit(c,None,"review","Aviso/retificação DOU: consultar edital completo e conciliar eventual registro existente",[c["dou_publication"]]);return
         try:
-            final,txt,used=collect(c)
+            if c["source"]=="sebrae-startups":
+                u,txt=sebrae_public_page(c["url"],"detail")
+                if "inscrições abertas" not in norm(txt):raise ValueError("Sebrae: inscrição aberta não confirmada")
+                final=c|{"url":u};used=[u]
+            else:final,txt,used=collect(c)
             if self.groq is None:self.groq=Groq()
             x=self.groq.extract(final,txt)
             x["application_url"]=None
@@ -365,6 +429,10 @@ class Runner:
                 if not match:raise ValueError("Identidade número/ano não confirmada")
                 row["source_key"]=f"{c['source']}-{int(match.group(1))}-{match.group(2)}"
                 if c.get("key") and row["source_key"]!=c["key"]:raise ValueError("Identidade divergente do edital oficial")
+            if c["source"]=="sebrae-startups":
+                card=c.get("sebrae_card_deadline")
+                if card and dt.date.fromisoformat(row["deadline"][:10])!=dt.datetime.strptime(card,"%d/%m/%Y").date():
+                    raise ValueError("Sebrae: ficha e índice com prazos divergentes")
             row["official_url"]=c["url"]
             row["evidence_url"]=final["url"]
             row["deadline_precision"]="timestamp" if row["deadline_precision"]=="datetime" else row["deadline_precision"]
@@ -402,6 +470,7 @@ class Runner:
             pending=[i["candidate"] for i in pending if i["candidate"].get("source")==src["source"] and i["candidate"].get("kind") in ("pncp","html","transferegov") and host_ok(i["candidate"].get("url",""),src["hosts"])]
             candidates=list({c["url"]:c for c in pending+candidates}.values())
         if src["source"]=="dou":candidates.sort(key=lambda c:bool(c.get("dou_notice_only")))
+        if src["source"]=="sebrae-startups":candidates.sort(key=lambda c:bool(c.get("sebrae_non_call")))
         if self.sample:candidates=candidates[:2]
         processed=0
         # Persist every discovered URL; expensive validation is bounded, remaining candidates are durable review.

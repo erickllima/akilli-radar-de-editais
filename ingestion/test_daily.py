@@ -107,6 +107,19 @@ class DailyTest(unittest.TestCase):
   self.assertEqual(count,4);self.assertEqual(len(rows),1)
   self.assertEqual(rows[0]["url"],"https://www.in.gov.br/web/dou/-/aviso-de-chamamento-publico-123")
   r=daily.Runner();r.process(rows[0]);self.assertEqual(r.items[rows[0]["url"]]["outcome"],"review")
+ def test_sebrae_rendered_cards_canonical_and_non_call(self):
+  src={"source":"sebrae-startups","hosts":["sebraestartups.com.br"],"listing":"https://programas.sebraestartups.com.br/index/programas"}
+  url="https://programas.sebraestartups.com.br/in/1784305375587x589675719966326800"
+  row={"url":url,"text":"Acessar Programa","card":"SEBRAE NA\nDeep Tech - Cadastro de deeptechs interessadas\nEstamos mapeando\nBrasil\n31/07/2027\nAcessar Programa"}
+  with patch("daily.sebrae_public_page",return_value=(2,[row,row|{"url":"https://evil.test/in/1234567890123x123456789012345678"}])):
+   items,status,why=daily.discover_sebrae(src,dt.date(2026,12,29))
+  self.assertEqual(len(items),1);self.assertIn("1/2",why);self.assertEqual(status,"partial")
+  c=items[0];self.assertTrue(c["sebrae_non_call"]);self.assertEqual(c["sebrae_card_deadline"],"31/07/2027")
+  r=daily.Runner();r.process(c);self.assertEqual(r.items[url]["outcome"],"review")
+ def test_sebrae_catalog_required_when_count_nonzero(self):
+  src={"source":"sebrae-startups","hosts":["sebraestartups.com.br"],"listing":"https://programas.sebraestartups.com.br/index/programas"}
+  with patch("daily.sebrae_public_page",return_value=(3,[])):
+   with self.assertRaises(ValueError):daily.discover_sebrae(src,dt.date(2026,12,29))
  def test_pilot_blocks_if_catalog_missing(self):
   class DB:
    def catalog(self):return []

@@ -10,8 +10,8 @@ MAX_CANDIDATES=int(os.getenv("RADAR_MAX_PER_SOURCE","8"))
 FIELDS=("status","deadline","deadline_precision","evidence_url")
 PNCP="https://pncp.gov.br/api/consulta/v1"
 def encoded(v): return urllib.parse.quote(str(v),safe="")
-def get_json(url,hosts):
-    raw,_,_=request(url,hosts=hosts,retries=2)
+def get_json(url,hosts,empty_204_json=None):
+    raw,_,_=request(url,hosts=hosts,retries=2,empty_204_json=empty_204_json)
     return json.loads(raw)
 def local_time(value,end=False):
     if not value: return None
@@ -45,18 +45,22 @@ def pncp_extract(c,d,at):
     return row,"open",None
 def discover_pncp(src,day, sample=False):
     # Public calls/credenciamento. A bounded publication lookback is not full national coverage.
-    partial=False; results={}
+    partial=False; results={}; errors=[]
     for mode in [12, 13]:
         for page in range(1,2 if sample else 6):
             params=urllib.parse.urlencode(dict(dataInicial=(day-dt.timedelta(days=6)).strftime("%Y%m%d"),dataFinal=day.strftime("%Y%m%d"),codigoModalidadeContratacao=mode,pagina=page,tamanhoPagina=10 if sample else 50))
-            data=get_json(PNCP+"/contratacoes/publicacao?"+params,["pncp.gov.br"])
+            try:data=get_json(PNCP+"/contratacoes/publicacao?"+params,["pncp.gov.br"],{"data":[],"totalPaginas":0})
+            except Exception as exc:
+                errors.append(f"Modalidade {mode}, página {page}: {type(exc).__name__}: {str(exc)[:100]}");break
             rows=data.get("data")
-            if not isinstance(rows,list): raise ValueError("lista PNCP inválida")
+            if not isinstance(rows,list):
+                errors.append(f"Modalidade {mode}, página {page}: lista PNCP inválida");break
             for d in rows:
                 c=pncp_candidate(d);results[c["url"]]=c
             if page>=int(data.get("totalPaginas",page)): break
         else: partial=True
-    return list(results.values()),"partial","Janela de publicações de sete dias e modalidades 12/13; não esgota contratos anteriores"+("; paginação limitada" if partial else "")
+    if errors and not results:raise RuntimeError("; ".join(errors))
+    return list(results.values()),"partial","Janela de publicações de sete dias e modalidades 12/13; não esgota contratos anteriores"+("; paginação limitada" if partial else "")+("; falhas: "+"; ".join(errors) if errors else "")
 def discover_transferegov(src,day,sample=False):
     found={}
     for expiry in ("EXPIRACAO_PROG_MUITO_PROX","EXPIRACAO_PROG_PROX","EXPIRACAO_PROG_DISTANTE"):
@@ -229,8 +233,10 @@ class Runner:
             tried={i["name"] for i in sources if i.get("status")=="complete"}
             for src in config[str(lot)]:
                 if src["institution"] in tried:continue
+                print(json.dumps({"source_start":src["institution"],"lot":lot},ensure_ascii=False),flush=True)
                 try:r=self.run_source(src,day)
                 except Exception as exc:r={"name":src["institution"],"status":"failed","evidence":src["listing"],"limitations":type(exc).__name__+": "+str(exc)[:200]}
+                print(json.dumps({"source_result":r},ensure_ascii=False),flush=True)
                 sources=[i for i in sources if i["name"]!=r["name"]]+[r]
                 self.coverage[str(lot)]={"status":"complete" if len(sources)==len(config[str(lot)]) and all(x["status"]=="complete" for x in sources) else "partial","sources":sources}
                 self.checkpoint()

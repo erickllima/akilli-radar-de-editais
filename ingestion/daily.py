@@ -65,13 +65,17 @@ def discover_pncp(src,day, sample=False):
     if errors and not results:raise RuntimeError("; ".join(errors))
     return list(results.values()),"partial","Janela de publicações de sete dias e modalidades 12/13; não esgota contratos anteriores"+("; paginação limitada" if partial else "")+("; falhas: "+"; ".join(errors) if errors else "")
 def discover_transferegov(src,day,sample=False):
-    found={}
+    found={}; errors=[]; successful_pages=0; capped=False
     for expiry in ("EXPIRACAO_PROG_MUITO_PROX","EXPIRACAO_PROG_PROX","EXPIRACAO_PROG_DISTANTE"):
         for page in range(1,2 if sample else 6):
-            params=urllib.parse.urlencode({"sit_programa":"DISPONIBILIZADO","expiracao_prog_prop_voluntaria":expiry,"pagina":page,"tamanho_da_pagina":10 if sample else 100})
-            data=get_json(src["listing"]+"?"+params,src["hosts"])
-            rows=data.get("data")
-            if not isinstance(rows,list):raise ValueError("lista TransfereGov inválida")
+            params=urllib.parse.urlencode({"sit_programa":"DISPONIBILIZADO","expiracao_prog_prop_voluntaria":expiry,"pagina":page,"tamanho_da_pagina":10 if sample else 20})
+            try:
+                data=get_json(src["listing"]+"?"+params,src["hosts"])
+                rows=data.get("data")
+                if not isinstance(rows,list):raise ValueError("lista TransfereGov inválida")
+                successful_pages+=1
+            except Exception as exc:
+                errors.append(f"{expiry} página {page}: {type(exc).__name__}: {str(exc)[:100]}");break
             for d in rows:
                 if d.get("sit_programa")!="DISPONIBILIZADO" or d.get("qualificacao_proposta")!="Proposta Voluntária":continue
                 start=local_time(d.get("dt_prog_ini_receb_prop"));end=local_time(d.get("dt_prog_fim_receb_prop"),True)
@@ -80,7 +84,9 @@ def discover_transferegov(src,day,sample=False):
                 c=found.setdefault(url,{"source":"transferegov","institution":d.get("orgao_executor") or d.get("desc_orgao_sup_programa") or "TransfereGov","key":"transferegov-"+ident,"url":url,"title":d.get("nome_programa",""),"theme":d.get("nome_programa",""),"resource_type":d.get("modalidade_programa"),"interests":interest(d.get("nome_programa","")),"kind":"transferegov","hosts":src["hosts"],"evidence":[]})
                 c["evidence"].append({"source":url,"data":{k:d.get(k) for k in ("cod_programa","nome_programa","descricao","dt_prog_ini_receb_prop","dt_prog_fim_receb_prop","natureza_juridica_programa","uf_programa","chamamento_projeto","qualificacao_proposta")}})
             if page>=int(data.get("total_pages",page)):break
-    return list(found.values()),"partial","Programas com janela voluntária nos três estados de expiração documentados; paginação limitada e outros módulos pendentes"
+        else:capped=True
+    if not successful_pages:raise RuntimeError("; ".join(errors) or "Nenhuma página TransfereGov consultada")
+    return list(found.values()),"partial",f"Consulta em {successful_pages} páginas de proposta voluntária; outros módulos pendentes"+("; paginação limitada" if capped else "")+("; falhas: "+"; ".join(errors) if errors else "")
 
 def discover_facepe(src,day):
     """One official grouped card per edital; erratas belong to the parent."""
@@ -343,6 +349,7 @@ def discover_html(src,day):
         if u==final or not host_ok(u,src["hosts"]): continue
         if not re.search(src["pattern"],u,re.I): continue
         if re.search(r"resultado|homologa|prestacao.de.contas|noticia|faq|manual",u,re.I): continue
+        if src["source"]=="fapesq" and re.search(r"resultado|homologa|recurso|classifica|habilita|contrata|anexo",label,re.I):continue
         found[u]={k:src[k] for k in ("source","institution","hosts")} | {"url":u,"title":label[:250],"kind":"html"}
     # Generic link crawler is discovery, never proof that the source was exhausted.
     return list(found.values()),"partial","Índice consultado; seleção heurística, documentos e paginação não exaustivos"

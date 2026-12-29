@@ -25,7 +25,7 @@ class DailyTest(unittest.TestCase):
  def test_no_cross_date_resume(self):
   class DB:
    def call(self,path,method="GET",payload=None):
-    if path.startswith("ingestion_runs?select=id"):return [{"id":"old","source_report":{"persistence_v2":{"delivery_day":"2026-12-28"}}}]
+    if path.startswith("ingestion_runs?select=id"):return [{"id":"old","source_report":{"persistence_v2":{"delivery_day":"2026-12-28","mode":"daily"}}}]
     if path.startswith("rpc/"):return "new"
     if path.startswith("ingestion_runs?select=source_report"):return [{"source_report":{"persistence_v2":{}}}]
     return []
@@ -33,7 +33,7 @@ class DailyTest(unittest.TestCase):
  def test_resume_includes_atomic_uncheckpointed(self):
   class DB:
    def call(self,path,method="GET",payload=None):
-    return [{"id":"same","source_report":{"persistence_v2":{"delivery_day":"2026-12-29","items":[],"coverage":{}}, "actions_items":{"https://x.test":{"url":"https://x.test","outcome":"review"}}}}]
+    return [{"id":"same","source_report":{"persistence_v2":{"delivery_day":"2026-12-29","mode":"daily","items":[],"coverage":{}}, "actions_items":{"https://x.test":{"url":"https://x.test","outcome":"review"}}}}]
   r=daily.Runner(DB());r.begin(dt.date(2026,12,29));self.assertEqual(r.run_id,"same");self.assertIn("https://x.test",r.items)
  def test_dry_run_no_write(self):
   r=daily.Runner();c=daily.pncp_candidate(self.sample());r.submit(c,None,"review","test",[]);self.assertEqual(r.items[c["url"]]["outcome"],"review")
@@ -69,4 +69,10 @@ class DailyTest(unittest.TestCase):
   with patch("daily.get_json",side_effect=[{"data":[self.sample()],"totalPaginas":1},ValueError("invalid JSON")]):
    rows,status,why=daily.discover_pncp({},dt.date(2026,12,29),True)
   self.assertEqual(len(rows),1);self.assertIn("invalid JSON",why)
+ def test_pilot_blocks_if_catalog_missing(self):
+  class DB:
+   def catalog(self):return []
+   def call(self,*args,**kwargs):raise AssertionError("No write allowed")
+  with self.assertRaisesRegex(RuntimeError,"abortado sem escrita"):
+   daily.run_persistence_pilot(DB(),dt.date(2026,12,29))
 if __name__=="__main__":unittest.main()

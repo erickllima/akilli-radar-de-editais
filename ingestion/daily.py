@@ -2,7 +2,7 @@
 import argparse, datetime as dt, json, os, re, sys, time, urllib.parse
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from radar import Store, Groq, document, collect, validate, request, areas, now, host_ok, norm
+from radar import Store, Groq, document, collect, validate, request, areas, now, host_ok, norm, parse_html
 
 ROOT=Path(__file__).resolve().parents[1]
 RECIFE=ZoneInfo("America/Recife")
@@ -43,12 +43,12 @@ def pncp_extract(c,d,at):
     # Do not infer geographic or proponent restrictions from the purchasing unit.
     row=dict(source_key=c["key"],official_url=c["url"],evidence_url=c["evidence_url"],title=f"{org} — {title[:140]} ({d.get('numeroCompra') or d['numeroControlePNCP']})",institution=org,theme=title[:200],interests=interest(title),resource_type="Compras Públicas",summary=title,eligibility=None,opens_at=start.isoformat(),deadline=end.isoformat(),deadline_precision="date" if len(d["dataEncerramentoProposta"])==10 else "timestamp",status="open",verified_at=at.isoformat(),territorial_scope="unknown")
     return row,"open",None
-def discover_pncp(src,day):
+def discover_pncp(src,day, sample=False):
     # Public calls/credenciamento. A bounded publication lookback is not full national coverage.
     partial=False; results={}
     for mode in [12, 13]:
-        for page in range(1,6):
-            params=urllib.parse.urlencode(dict(dataInicial=(day-dt.timedelta(days=6)).strftime("%Y%m%d"),dataFinal=day.strftime("%Y%m%d"),codigoModalidadeContratacao=mode,pagina=page,tamanhoPagina=50))
+        for page in range(1,2 if sample else 6):
+            params=urllib.parse.urlencode(dict(dataInicial=(day-dt.timedelta(days=6)).strftime("%Y%m%d"),dataFinal=day.strftime("%Y%m%d"),codigoModalidadeContratacao=mode,pagina=page,tamanhoPagina=10 if sample else 50))
             data=get_json(PNCP+"/contratacoes/publicacao?"+params,["pncp.gov.br"])
             rows=data.get("data")
             if not isinstance(rows,list): raise ValueError("lista PNCP inválida")
@@ -57,24 +57,70 @@ def discover_pncp(src,day):
             if page>=int(data.get("totalPaginas",page)): break
         else: partial=True
     return list(results.values()),"partial","Janela de publicações de sete dias e modalidades 12/13; não esgota contratos anteriores"+("; paginação limitada" if partial else "")
-def discover_transferegov(src,day):
+def discover_transferegov(src,day,sample=False):
     found={}
-    for page in range(1,6):
-        params=urllib.parse.urlencode({"ano_programa":str(day.year),"expiracao_prog_prop_voluntaria":"PROG_NAO_EXPIRADO","pagina":page,"tamanho_da_pagina":100})
-        data=get_json(src["listing"]+"?"+params,src["hosts"])
-        rows=data.get("data")
-        if not isinstance(rows,list):raise ValueError("lista TransfereGov inválida")
-        for d in rows:
-            if d.get("sit_programa")!="DISPONIBILIZADO" or d.get("qualificacao_proposta")!="Proposta Voluntária":continue
-            start=local_time(d.get("dt_prog_ini_receb_prop"));end=local_time(d.get("dt_prog_fim_receb_prop"),True)
-            if not start or not end or not start<=now()<end:continue
-            ident=str(d["id_programa"]);url=src["listing"]+"?id_programa="+encoded(ident)
-            c=found.setdefault(url,{"source":"transferegov","institution":d.get("orgao_executor") or d.get("desc_orgao_sup_programa") or "TransfereGov","key":"transferegov-"+ident,"url":url,"title":d.get("nome_programa",""),"theme":d.get("nome_programa",""),"resource_type":d.get("modalidade_programa"),"interests":interest(d.get("nome_programa","")),"kind":"transferegov","hosts":src["hosts"],"evidence":[]})
-            c["evidence"].append({"source":url,"data":{k:d.get(k) for k in ("cod_programa","nome_programa","descricao","dt_prog_ini_receb_prop","dt_prog_fim_receb_prop","natureza_juridica_programa","uf_programa","chamamento_projeto","qualificacao_proposta")}})
-        if page>=int(data.get("total_pages",page)):break
-    return list(found.values()),"partial","Programas com janela voluntária; módulos de chamamentos e demais anos ainda não cobertos"
+    for expiry in ("EXPIRACAO_PROG_MUITO_PROX","EXPIRACAO_PROG_PROX","EXPIRACAO_PROG_DISTANTE"):
+        for page in range(1,2 if sample else 6):
+            params=urllib.parse.urlencode({"sit_programa":"DISPONIBILIZADO","expiracao_prog_prop_voluntaria":expiry,"pagina":page,"tamanho_da_pagina":10 if sample else 100})
+            data=get_json(src["listing"]+"?"+params,src["hosts"])
+            rows=data.get("data")
+            if not isinstance(rows,list):raise ValueError("lista TransfereGov inválida")
+            for d in rows:
+                if d.get("sit_programa")!="DISPONIBILIZADO" or d.get("qualificacao_proposta")!="Proposta Voluntária":continue
+                start=local_time(d.get("dt_prog_ini_receb_prop"));end=local_time(d.get("dt_prog_fim_receb_prop"),True)
+                if not start or not end or not start<=now()<end:continue
+                ident=str(d["id_programa"]);url=src["listing"]+"?id_programa="+encoded(ident)
+                c=found.setdefault(url,{"source":"transferegov","institution":d.get("orgao_executor") or d.get("desc_orgao_sup_programa") or "TransfereGov","key":"transferegov-"+ident,"url":url,"title":d.get("nome_programa",""),"theme":d.get("nome_programa",""),"resource_type":d.get("modalidade_programa"),"interests":interest(d.get("nome_programa","")),"kind":"transferegov","hosts":src["hosts"],"evidence":[]})
+                c["evidence"].append({"source":url,"data":{k:d.get(k) for k in ("cod_programa","nome_programa","descricao","dt_prog_ini_receb_prop","dt_prog_fim_receb_prop","natureza_juridica_programa","uf_programa","chamamento_projeto","qualificacao_proposta")}})
+            if page>=int(data.get("total_pages",page)):break
+    return list(found.values()),"partial","Programas com janela voluntária nos três estados de expiração documentados; paginação limitada e outros módulos pendentes"
+
+def discover_facepe(src,day):
+    """One official grouped card per edital; erratas belong to the parent."""
+    raw,final,mime=request(src["listing"],hosts=src["hosts"])
+    html=raw.decode("utf-8","replace")
+    cards=re.split(r'<div\s+class=["\']card-edital-grupo["\']',html,flags=re.I)[1:]
+    if not cards: raise ValueError("FACEPE: estrutura de cards não localizada")
+    found=[]
+    for card in cards:
+        title=re.search(r'<h4 class="titulo-pai">(.+?)</h4>',card,re.S)
+        primary=re.search(r'<a\s+href="([^"]+)"[^>]*class="btn-download-principal"',card,re.S)
+        if not title or not primary: raise ValueError("FACEPE: card sem título/documento")
+        label=" ".join(parse_html(title.group(1)).parts).strip()
+        ident=re.search(r"(?<!\d)(\d{1,3})/(20\d{2})(?!\d)",label)
+        if not ident: raise ValueError("FACEPE: card sem identidade")
+        number,year=ident.groups()
+        if int(year)<day.year-1: continue
+        url=urllib.parse.urljoin(final,primary.group(1))
+        if not host_ok(url,src["hosts"]): raise ValueError("FACEPE: PDF fora da origem")
+        docs=[]
+        for m in re.finditer(r'<a\s+href="([^"]+)"[^>]*class="link-sub"[^>]*>(.*?)</a>',card,re.S):
+            u=urllib.parse.urljoin(final,m.group(1))
+            desc=" ".join(parse_html(m.group(2)).parts)
+            if re.search(r"errata|retifica|prorroga|adendo|suspens|revoga|cancel|cronograma",desc,re.I):
+                if not host_ok(u,src["hosts"]): raise ValueError("FACEPE: retificação fora da origem")
+                if u!=url and u not in docs: docs.append(u)
+        found.append({k:src[k] for k in ("source","institution","hosts")} | {"url":url,"title":label,"kind":"html","key":f"facepe-{int(number)}-{year}","required_documents":docs})
+    return found,"partial","Cards oficiais agrupados com retificações; data vigente revalidada em documentos, não apenas cor do card"
+
+def discover_cnpq(src,day):
+    final,txt,links=document(src["listing"],src["hosts"])
+    if not txt.strip():raise ValueError("CNPq: índice vazio")
+    found={}
+    for u,label in links:
+        p=urllib.parse.urlsplit(u)
+        match=re.fullmatch(r"/cnpq/pt-br/chamadas/todas-as-chamadas/chamadas-(20\d{2})/chamada-no-(\d{1,3})-\1/chamada-publica-cnpq-n-\2-\1/?",p.path,re.I)
+        if not match or not host_ok(u,src["hosts"]):continue
+        year,num=match.groups()
+        if not re.search(r"chamada|edital",label,re.I):continue
+        u=urllib.parse.urlunsplit((p.scheme,p.netloc,p.path,"",""))
+        if u not in found:found[u]={k:src[k] for k in ("source","institution","hosts")} | {"url":u,"title":" ".join(label.split())[:250],"kind":"html","key":f"cnpq-{int(num)}-{year}"}
+    if not found:raise ValueError("CNPq: nenhum link canônico encontrado")
+    return list(found.values()),"partial","Páginas de chamadas abertas individualizadas; verificação dos PDFs e retificações"
 
 def discover_html(src,day):
+    if src["source"]=="facepe":return discover_facepe(src,day)
+    if src["source"]=="cnpq":return discover_cnpq(src,day)
     final,txt,links=document(src["listing"],src["hosts"])
     if not txt.strip(): raise ValueError("índice vazio")
     found={}
@@ -89,7 +135,7 @@ def discover_html(src,day):
 def expected(row): return {k:row.get(k) for k in FIELDS}
 class Runner:
     def __init__(self,db=None):
-        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None
+        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False
     def rpc(self,name,args):return self.db.call("rpc/"+name,"POST",args)
     def begin(self,day):
         # Recover only a running Actions-owned receipt; never adopt the legacy run.
@@ -117,7 +163,7 @@ class Runner:
             # Atomic DB function also persists candidate outcome in the run receipt.
             item=self.rpc("radar_actions_commit_v1",{"p_run":self.run_id,"p_candidate":c,"p_row":row,"p_decision":decision,"p_reason":reason,"p_evidence":evidence})
         else:
-            item={"url":c["url"],"source_key":row.get("source_key") if row else None,"outcome":decision,"expected":expected(row) if row else None}
+            item={"url":c["url"],"source_key":row.get("source_key") if row else c.get("key"),"outcome":decision,"expected":expected(row) if row else None,"title":row.get("title") if row else c.get("title"),"reason":reason}
         self.items[c["url"]]=item
         if self.db and len(self.items)%10==0:self.checkpoint()
     def process(self,c):
@@ -139,8 +185,9 @@ class Runner:
             if c["source"] in ("facepe","cnpq"):
                 ident=str(x.get("identity",""))
                 match=re.search(r"(?<!\d)(\d{1,3})\s*[/\-]\s*(20\d{2})(?!\d)",ident)
-                if match:row["source_key"]=f"{c['source']}-{int(match.group(1))}-{match.group(2)}"
-                else:raise ValueError("Identidade número/ano não confirmada")
+                if not match:raise ValueError("Identidade número/ano não confirmada")
+                row["source_key"]=f"{c['source']}-{int(match.group(1))}-{match.group(2)}"
+                if c.get("key") and row["source_key"]!=c["key"]:raise ValueError("Identidade divergente do edital oficial")
             row["official_url"]=c["url"]
             row["evidence_url"]=final["url"]
             row["deadline_precision"]="timestamp" if row["deadline_precision"]=="datetime" else row["deadline_precision"]
@@ -150,9 +197,9 @@ class Runner:
     def run_source(self,src,day):
         start=time.monotonic()
         if src["kind"]=="pncp":
-            candidates,coverage,why=discover_pncp(src,day)
+            candidates,coverage,why=discover_pncp(src,day,self.sample)
         elif src["kind"]=="transferegov":
-            candidates,coverage,why=discover_transferegov(src,day)
+            candidates,coverage,why=discover_transferegov(src,day,self.sample)
         elif src["kind"] in ("directory","discovery_only"):
             final,txt,links=document(src["listing"],src["hosts"])
             if not txt.strip():raise ValueError("índice vazio")
@@ -160,9 +207,10 @@ class Runner:
         else:
             candidates,coverage,why=discover_html(src,day)
         if self.db:
-            pending=self.db.call("radar_ingestion_queue?select=candidate,last_seen_at&status=in.(review,pending,validated)&excluded_at=is.null&order=last_seen_at.asc&limit=200")
+            pending=self.db.call("radar_ingestion_queue?select=candidate,last_seen_at&status=in.(review,pending,validated)&excluded_at=is.null&candidate->>source=eq."+encoded(src["source"])+"&order=last_seen_at.asc&limit=200")
             pending=[i["candidate"] for i in pending if i["candidate"].get("source")==src["source"] and i["candidate"].get("kind") in ("pncp","html","transferegov") and host_ok(i["candidate"].get("url",""),src["hosts"])]
             candidates=list({c["url"]:c for c in pending+candidates}.values())
+        if self.sample:candidates=candidates[:2]
         processed=0
         # Persist every discovered URL; expensive validation is bounded, remaining candidates are durable review.
         for c in candidates:
@@ -189,22 +237,26 @@ class Runner:
         receipt=self.checkpoint(True)
         return receipt
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));p.add_argument("--sample",action="store_true");args=p.parse_args()
     day=now().astimezone(RECIFE).date()
     db=Store() if args.apply or args.preflight else None
     if args.preflight:
         print(json.dumps({"catalog_records":len(db.catalog()),"remaining":db.remaining(),"groq_configured":bool(os.getenv("GROQ_API_KEY"))}))
         if not os.getenv("GROQ_API_KEY"):raise SystemExit("GROQ_API_KEY ausente")
         return 0
+    if args.sample and (args.apply or args.preflight):raise SystemExit("Amostra somente sem escrita")
     if args.apply and os.getenv("GITHUB_ACTIONS")!="true":raise SystemExit("Modo produção somente no GitHub Actions")
     if args.apply and args.lot:raise SystemExit("Não executar lote isolado em produção")
     config=json.loads((ROOT/"ingestion/sources.json").read_text())
     if args.lot:config={str(i):config[str(i)] if str(i)==args.lot else [] for i in range(1,7)}
-    runner=Runner(db)
+    if args.sample:config={str(i):[src for src in config[str(i)] if src["source"] in ("facepe","cnpq","pncp","transferegov")] for i in range(1,7)}
+    runner=Runner(db);runner.sample=args.sample
     try:
         receipt=runner.run(config,day)
     finally:
         Path("radar-actions-report.json").write_text(json.dumps({"run_id":runner.run_id,"coverage":runner.coverage,"manifest":list(runner.items.values())},ensure_ascii=False,indent=2))
+    if args.sample:
+        print(json.dumps({"sample_counts":{k:sum(x["outcome"]==k for x in runner.items.values()) for k in ("open","review","rejected")},"coverage":runner.coverage,"manifest":list(runner.items.values())},ensure_ascii=False))
     if args.apply:return 0 if receipt and receipt["status"]=="success" else 1
     return 0 if runner.items else 1
 if __name__=="__main__":sys.exit(main())

@@ -45,7 +45,7 @@ class Guard(urllib.request.HTTPRedirectHandler):
         if not host_ok(newurl, self.hosts):
             raise ValueError("Redirect fora da lista oficial")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
-def request(url, *, payload=None, headers=None, method=None, hosts, limit=12_000_000, retries=3):
+def request(url, *, payload=None, headers=None, method=None, hosts, limit=12_000_000, retries=3, empty_204_json=None):
     if not host_ok(url, hosts):
         raise ValueError("URL fora da lista permitida")
     opener = urllib.request.build_opener(Guard(hosts))
@@ -54,6 +54,8 @@ def request(url, *, payload=None, headers=None, method=None, hosts, limit=12_000
             req = urllib.request.Request(url, data=None if payload is None else json.dumps(payload, ensure_ascii=False).encode(), headers={"User-Agent":"AkilliRadar/1.0", **(headers or {})}, method=method)
             with opener.open(req, timeout=35) as response:
                 data = response.read(limit+1)
+                if response.status==204 and empty_204_json is not None:
+                    return json.dumps(empty_204_json).encode(),response.geturl(),"application/json"
                 if len(data)>limit:
                     raise ValueError("Documento acima do limite")
                 return data, response.geturl(), response.headers.get("Content-Type","")

@@ -10,8 +10,8 @@ MAX_CANDIDATES=int(os.getenv("RADAR_MAX_PER_SOURCE","8"))
 FIELDS=("status","deadline","deadline_precision","evidence_url")
 PNCP="https://pncp.gov.br/api/consulta/v1"
 def encoded(v): return urllib.parse.quote(str(v),safe="")
-def get_json(url,hosts):
-    raw,_,_=request(url,hosts=hosts,retries=2)
+def get_json(url,hosts,empty_204_json=None):
+    raw,_,_=request(url,hosts=hosts,retries=2,empty_204_json=empty_204_json)
     return json.loads(raw)
 def local_time(value,end=False):
     if not value: return None
@@ -45,18 +45,22 @@ def pncp_extract(c,d,at):
     return row,"open",None
 def discover_pncp(src,day, sample=False):
     # Public calls/credenciamento. A bounded publication lookback is not full national coverage.
-    partial=False; results={}
+    partial=False; results={}; errors=[]
     for mode in [12, 13]:
         for page in range(1,2 if sample else 6):
             params=urllib.parse.urlencode(dict(dataInicial=(day-dt.timedelta(days=6)).strftime("%Y%m%d"),dataFinal=day.strftime("%Y%m%d"),codigoModalidadeContratacao=mode,pagina=page,tamanhoPagina=10 if sample else 50))
-            data=get_json(PNCP+"/contratacoes/publicacao?"+params,["pncp.gov.br"])
+            try:data=get_json(PNCP+"/contratacoes/publicacao?"+params,["pncp.gov.br"],{"data":[],"totalPaginas":0})
+            except Exception as exc:
+                errors.append(f"Modalidade {mode}, página {page}: {type(exc).__name__}: {str(exc)[:100]}");break
             rows=data.get("data")
-            if not isinstance(rows,list): raise ValueError("lista PNCP inválida")
+            if not isinstance(rows,list):
+                errors.append(f"Modalidade {mode}, página {page}: lista PNCP inválida");break
             for d in rows:
                 c=pncp_candidate(d);results[c["url"]]=c
             if page>=int(data.get("totalPaginas",page)): break
         else: partial=True
-    return list(results.values()),"partial","Janela de publicações de sete dias e modalidades 12/13; não esgota contratos anteriores"+("; paginação limitada" if partial else "")
+    if errors and not results:raise RuntimeError("; ".join(errors))
+    return list(results.values()),"partial","Janela de publicações de sete dias e modalidades 12/13; não esgota contratos anteriores"+("; paginação limitada" if partial else "")+("; falhas: "+"; ".join(errors) if errors else "")
 def discover_transferegov(src,day,sample=False):
     found={}
     for expiry in ("EXPIRACAO_PROG_MUITO_PROX","EXPIRACAO_PROG_PROX","EXPIRACAO_PROG_DISTANTE"):
@@ -135,21 +139,21 @@ def discover_html(src,day):
 def expected(row): return {k:row.get(k) for k in FIELDS}
 class Runner:
     def __init__(self,db=None):
-        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False
+        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False;self.pilot=False
     def rpc(self,name,args):return self.db.call("rpc/"+name,"POST",args)
     def begin(self,day):
         # Recover only a running Actions-owned receipt; never adopt the legacy run.
         rows=self.db.call("ingestion_runs?select=id,source_report,status&status=eq.running&source_report->>runner=eq.github-actions-v1&order=started_at.desc&limit=5")
         for r in rows:
             p=r["source_report"]["persistence_v2"]
-            if p["delivery_day"]==str(day):
+            if p["delivery_day"]==str(day) and p["mode"]==("recovery" if self.pilot else "daily") and r["source_report"].get("run_kind","daily")==("pilot" if self.pilot else "daily"):
                 self.run_id=r["id"];self.coverage=p.get("coverage",{})
                 self.items={x["identity"]:{"url":x.get("url"),"source_key":x.get("source_key"),"outcome":x["outcome"],"expected":x.get("declared_expected")} for x in p.get("items",[])}
                 self.items.update(r["source_report"].get("actions_items",{}))
                 return
-        self.run_id=self.rpc("radar_start_ingestion_v2",{"p_mode":"daily","p_delivery_day":str(day)})
+        self.run_id=self.rpc("radar_start_ingestion_v2",{"p_mode":"recovery" if self.pilot else "daily","p_delivery_day":str(day)})
         r=self.db.call("ingestion_runs?select=source_report&id=eq."+self.run_id)[0]
-        self.db.call("ingestion_runs?id=eq."+self.run_id,"PATCH",{"source_report":r["source_report"]|{"runner":"github-actions-v1"}})
+        self.db.call("ingestion_runs?id=eq."+self.run_id,"PATCH",{"source_report":r["source_report"]|{"runner":"github-actions-v1","run_kind":"pilot" if self.pilot else "daily"}})
     def checkpoint(self,finish=False):
         if not self.db:return None
         result=self.rpc("radar_verify_ingestion_v2",{"p_run_id":self.run_id,"p_items":list(self.items.values()),"p_coverage":self.coverage,"p_finish":finish})
@@ -229,17 +233,52 @@ class Runner:
             tried={i["name"] for i in sources if i.get("status")=="complete"}
             for src in config[str(lot)]:
                 if src["institution"] in tried:continue
+                print(json.dumps({"source_start":src["institution"],"lot":lot},ensure_ascii=False),flush=True)
                 try:r=self.run_source(src,day)
                 except Exception as exc:r={"name":src["institution"],"status":"failed","evidence":src["listing"],"limitations":type(exc).__name__+": "+str(exc)[:200]}
+                print(json.dumps({"source_result":r},ensure_ascii=False),flush=True)
                 sources=[i for i in sources if i["name"]!=r["name"]]+[r]
                 self.coverage[str(lot)]={"status":"complete" if len(sources)==len(config[str(lot)]) and all(x["status"]=="complete" for x in sources) else "partial","sources":sources}
                 self.checkpoint()
         receipt=self.checkpoint(True)
         return receipt
+def run_persistence_pilot(db,day):
+    """Manual test: revalidate exactly two known existing PNCP records, no new inserts."""
+    expected_keys={"pncp-13676788000100-1-000133-2026","pncp-13701966000106-1-000191-2026"}
+    urls=[PNCP+"/orgaos/13676788000100/compras/2026/133",PNCP+"/orgaos/13701966000106/compras/2026/191"]
+    catalog={r["source_key"]:r for r in db.catalog() if r["source_key"] in expected_keys}
+    if set(catalog)!=expected_keys:raise RuntimeError("Registros-piloto existentes não confirmados; abortado sem escrita")
+    # Verify both from live official API before creating a receipt or writing.
+    validated=[]
+    for url in urls:
+        d=get_json(url,["pncp.gov.br"]);c=pncp_candidate(d)
+        row,decision,reason=pncp_extract(c,d,now())
+        if decision!="open" or c["key"] not in catalog or catalog[c["key"]]["status"]!="open" or catalog[c["key"]]["official_url"]!=c["url"]:
+            raise RuntimeError("Identidade/status de registro-piloto não confirmados; abortado sem escrita")
+        validated.append((c,row,d))
+    runner=Runner(db);runner.pilot=True;runner.begin(day)
+    runner.coverage={"3":{"status":"partial","sources":[{"name":"PNCP","status":"partial","limitations":"Homologação manual limitada a dois registros existentes, não é a coleta diária"}]}}
+    for c,row,d in validated:
+        if c["url"] not in runner.items:runner.submit(c,row,"open",None,[{"source":c["evidence_url"],"data":d}])
+    receipt=runner.checkpoint(True)
+    counts=receipt.get("counts",{})
+    if counts.get("errors",0) or counts.get("unmanifested_queue",0) or counts.get("unmanifested_catalog",0) or counts.get("inserted",0)!=0 or counts.get("updated",0)+counts.get("duplicates",0)!=2:
+        raise RuntimeError("Contagens inesperadas no piloto")
+    readback=db.catalog()
+    for c,row,d in validated:
+        matching=[r for r in readback if r["source_key"]==c["key"]]
+        if len(matching)!=1 or matching[0]["id"]!=catalog[c["key"]]["id"] or matching[0]["status"]!="open" or local_time(matching[0]["deadline"])!=local_time(row["deadline"]):
+            raise RuntimeError("Read-back independente do piloto divergente")
+    print(json.dumps({"pilot_receipt":receipt,"run_id":runner.run_id,"existing_ids":[catalog[k]["id"] for k in sorted(catalog)],"readback":"confirmed","new_insertions":0},ensure_ascii=False),flush=True)
+    return 0
+
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));p.add_argument("--sample",action="store_true");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));p.add_argument("--sample",action="store_true");p.add_argument("--pilot",action="store_true");args=p.parse_args()
     day=now().astimezone(RECIFE).date()
-    db=Store() if args.apply or args.preflight else None
+    db=Store() if args.apply or args.preflight or args.pilot else None
+    if args.pilot:
+        if args.apply or args.sample or args.preflight or args.lot or os.getenv("GITHUB_ACTIONS")!="true":raise SystemExit("Piloto somente via Actions e sem outras opções")
+        return run_persistence_pilot(db,day)
     if args.preflight:
         print(json.dumps({"catalog_records":len(db.catalog()),"remaining":db.remaining(),"groq_configured":bool(os.getenv("GROQ_API_KEY"))}))
         if not os.getenv("GROQ_API_KEY"):raise SystemExit("GROQ_API_KEY ausente")

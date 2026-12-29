@@ -1,0 +1,566 @@
+{
+  "1": [
+    {
+      "institution": "FACEPE",
+      "source": "facepe",
+      "listing": "https://www2.facepe.br/editais/todos/?c=aberto",
+      "pattern": "/.*(?:edital|prorroga).*",
+      "hosts": [
+        "facepe.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "SECTI-PE",
+      "source": "secti-pe",
+      "listing": "https://www.secti.pe.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.secti.pe.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Porto Digital",
+      "source": "porto-digital",
+      "listing": "https://app.portodigital.org/portodigital/chamadas/",
+      "pattern": "/chamadas/\\d+",
+      "hosts": [
+        "portodigital.org"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Sebrae PE",
+      "source": "sebrae-pe",
+      "listing": "https://pe.sebrae.com.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "pe.sebrae.com.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "ADEPE",
+      "source": "adepe",
+      "listing": "https://www.adepe.pe.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.adepe.pe.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Sebrae Startups",
+      "source": "sebrae-startups",
+      "listing": "https://programas.sebraestartups.com.br/index/programas",
+      "pattern": "/in/",
+      "hosts": [
+        "sebraestartups.com.br"
+      ],
+      "kind": "html"
+    }
+  ],
+  "2": [
+    {
+      "institution": "CNPq",
+      "source": "cnpq",
+      "listing": "https://www.gov.br/cnpq/pt-br/chamadas/abertas-para-submissao",
+      "pattern": "/chamadas/.*(?:chamada|edital)",
+      "hosts": [
+        "gov.br",
+        "cnpq.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Finep",
+      "source": "finep",
+      "listing": "https://www.finep.gov.br/chamadas-publicas",
+      "pattern": "/chamadas-publicas/chamadapublica/|/l/[0-9]+|/e/chamada-publica/",
+      "hosts": [
+        "finep.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "MCTI",
+      "source": "mcti",
+      "listing": "https://www.gov.br/mcti/pt-br",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "BNB",
+      "source": "bnb",
+      "listing": "https://www.bnb.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.bnb.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Embrapii",
+      "source": "embrapii",
+      "listing": "https://embrapii.org.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "embrapii.org.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "BNDES",
+      "source": "bndes",
+      "listing": "https://www.bndes.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.bndes.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Enap Desafios",
+      "source": "enap",
+      "listing": "https://desafios.enap.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "desafios.enap.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "CAPES",
+      "source": "capes",
+      "listing": "https://www.gov.br/capes/pt-br",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "SENAI",
+      "source": "senai",
+      "listing": "https://www.portaldaindustria.com.br/senai/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.portaldaindustria.com.br"
+      ],
+      "kind": "html"
+    }
+  ],
+  "3": [
+    {
+      "institution": "PNCP",
+      "source": "pncp",
+      "listing": "https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "pncp.gov.br"
+      ],
+      "kind": "pncp"
+    },
+    {
+      "institution": "TransfereGov",
+      "source": "transferegov",
+      "listing": "https://api-publica.transferegov.gestao.gov.br/discricionarias/todos-programas",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "api-publica.transferegov.gestao.gov.br"
+      ],
+      "kind": "transferegov"
+    },
+    {
+      "institution": "DOU",
+      "source": "dou",
+      "listing": "https://www.in.gov.br/leiturajornal",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.in.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Ministérios federais",
+      "source": "ministerios",
+      "listing": "https://www.gov.br/pt-br/orgaos-do-governo/ministerios-e-orgaos-com-status-de-ministerios",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.gov.br"
+      ],
+      "kind": "directory"
+    }
+  ],
+  "4": [
+    {
+      "institution": "CONFAP / FAPs",
+      "source": "confap",
+      "listing": "https://confap.org.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "confap.org.br"
+      ],
+      "kind": "directory"
+    },
+    {
+      "institution": "FAPESP",
+      "source": "fapesp",
+      "listing": "https://fapesp.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "fapesp.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPERJ",
+      "source": "faperj",
+      "listing": "https://www.faperj.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.faperj.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPEMIG",
+      "source": "fapemig",
+      "listing": "https://fapemig.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "fapemig.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPESB",
+      "source": "fapesb",
+      "listing": "https://www.fapesb.ba.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fapesb.ba.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FUNCAP",
+      "source": "funcap",
+      "listing": "https://www.funcap.ce.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.funcap.ce.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPES",
+      "source": "fapes",
+      "listing": "https://fapes.es.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "fapes.es.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPEG",
+      "source": "fapeg",
+      "listing": "https://goias.gov.br/fapeg/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "goias.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPEMA",
+      "source": "fapema",
+      "listing": "https://www.fapema.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fapema.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPEMAT",
+      "source": "fapemat",
+      "listing": "https://www.fapemat.mt.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fapemat.mt.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FUNDECT",
+      "source": "fundect",
+      "listing": "https://www.fundect.ms.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fundect.ms.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPESPA",
+      "source": "fapespa",
+      "listing": "https://www.fapespa.pa.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fapespa.pa.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPESQ",
+      "source": "fapesq",
+      "listing": "https://fapesq.rpp.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "fapesq.rpp.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Fundação Araucária",
+      "source": "fundação-araucária",
+      "listing": "https://www.fappr.pr.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fappr.pr.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPEPI",
+      "source": "fapepi",
+      "listing": "https://www.fapepi.pi.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fapepi.pi.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPERGS",
+      "source": "fapergs",
+      "listing": "https://fapergs.rs.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "fapergs.rs.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPESC",
+      "source": "fapesc",
+      "listing": "https://fapesc.sc.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "fapesc.sc.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPITEC",
+      "source": "fapitec",
+      "listing": "https://fapitec.se.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "fapitec.se.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPTO",
+      "source": "fapto",
+      "listing": "https://www.fapto.org.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fapto.org.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPAC",
+      "source": "fapac",
+      "listing": "https://fapac.ac.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "fapac.ac.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPEAL",
+      "source": "fapeal",
+      "listing": "https://www.fapeal.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fapeal.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPEAP",
+      "source": "fapeap",
+      "listing": "https://fapeap.portal.ap.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "fapeap.portal.ap.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPEAM",
+      "source": "fapeam",
+      "listing": "https://www.fapeam.am.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fapeam.am.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPDF",
+      "source": "fapdf",
+      "listing": "https://www.fap.df.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fap.df.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPERO",
+      "source": "fapero",
+      "listing": "https://rondonia.ro.gov.br/fapero/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "rondonia.ro.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPERN",
+      "source": "fapern",
+      "listing": "https://www.fapern.rn.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.fapern.rn.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "FAPERR",
+      "source": "faperr",
+      "listing": "https://faperr.rr.gov.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "faperr.rr.gov.br"
+      ],
+      "kind": "html"
+    }
+  ],
+  "5": [
+    {
+      "institution": "MinC",
+      "source": "minc",
+      "listing": "https://www.gov.br/cultura/pt-br",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Funarte",
+      "source": "funarte",
+      "listing": "https://www.gov.br/funarte/pt-br/fomento/chamadas-abertas/",
+      "pattern": "/chamadas-20[0-9]{2}/",
+      "hosts": [
+        "gov.br",
+        "funarte.gov.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Fundo Casa",
+      "source": "casa",
+      "listing": "https://casa.org.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "casa.org.br"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Prosas (descoberta apenas)",
+      "source": "prosas",
+      "listing": "https://prosas.com.br/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "prosas.com.br"
+      ],
+      "kind": "discovery_only"
+    }
+  ],
+  "6": [
+    {
+      "institution": "BID",
+      "source": "bid",
+      "listing": "https://www.iadb.org/pt-br",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.iadb.org"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "BID Lab",
+      "source": "bid-lab",
+      "listing": "https://bidlab.org/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "bidlab.org"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "PNUD",
+      "source": "pnud",
+      "listing": "https://www.undp.org/pt/brazil",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "www.undp.org"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "Anthropic",
+      "source": "anthropic",
+      "listing": "https://conjectures.claude.com/grant-terms",
+      "pattern": "/grant-terms",
+      "hosts": [
+        "conjectures.claude.com"
+      ],
+      "kind": "html"
+    },
+    {
+      "institution": "BFA Global",
+      "source": "bfa",
+      "listing": "https://bfaglobal.com/asif-lac/ignite/",
+      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "hosts": [
+        "bfaglobal.com"
+      ],
+      "kind": "html"
+    }
+  ]
+}

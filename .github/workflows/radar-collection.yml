@@ -1,0 +1,58 @@
+name: Radar - coleta persistente
+on:
+  pull_request:
+    paths: ['ingestion/**','supabase/migrations/*radar_actions*','.github/workflows/radar-collection.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Teste sem escrita ou coleta persistente (produção)'
+        type: choice
+        options: [preflight, collect]
+        default: preflight
+  schedule:
+    - cron: '0 10 * * *'
+    - cron: '5 12 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: radar-daily-collection
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m unittest discover -s ingestion -p 'test_*.py' -v
+  collector:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      RADAR_TOKEN_BUDGET: '150000'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Preflight (read only)
+        run: python ingestion/daily.py --preflight
+      - name: Collect and verify
+        if: (github.event_name == 'schedule' || inputs.mode == 'collect') && vars.RADAR_ACTIONS_ENABLED == 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y poppler-utils
+          python ingestion/daily.py --apply
+      - name: No production writes until switched on
+        if: vars.RADAR_ACTIONS_ENABLED != 'true'
+        run: echo "Production gate is disabled. Legacy collector must remain active until homologation."
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: radar-actions-report
+          path: radar-actions-report.json
+          if-no-files-found: ignore
+          retention-days: 14

@@ -41,4 +41,24 @@ class DailyTest(unittest.TestCase):
   with patch("daily.document",return_value=("https://example.com/","Index",[("https://example.com/edital-1","Edital")])):
    rows,status,_=daily.discover_html({"listing":"https://example.com/","hosts":["example.com"],"pattern":"edital","source":"test","institution":"Test"},dt.date.today())
    self.assertEqual(len(rows),1);self.assertEqual(status,"partial")
+ def test_facepe_documents_grouped(self):
+  src={"source":"facepe","institution":"FACEPE","hosts":["facepe.br"],"listing":"https://www2.facepe.br/editais"}
+  html='''<div class="card-edital-grupo"><h4 class="titulo-pai"><strong>40/2026</strong> - Edital 40</h4><a href="https://www2.facepe.br/main.pdf" class="btn-download-principal">Baixar</a><a href="https://www2.facepe.br/errata.pdf" class="link-sub">Errata</a><a href="https://www2.facepe.br/result.pdf" class="link-sub">Resultado</a></div>'''
+  with patch("daily.request", return_value=(html.encode(),src["listing"],"text/html")):
+   rows,status,_=daily.discover_facepe(src,dt.date(2026,12,29))
+  self.assertEqual(len(rows),1);self.assertEqual(rows[0]["key"],"facepe-40-2026");self.assertEqual(rows[0]["required_documents"],["https://www2.facepe.br/errata.pdf"]);self.assertEqual(status,"partial")
+ def test_cnpq_canonical_detail(self):
+  src={"source":"cnpq","institution":"CNPq","hosts":["gov.br"],"listing":"https://www.gov.br/cnpq/pt-br/chamadas/abertas-para-submissao"}
+  u="https://www.gov.br/cnpq/pt-br/chamadas/todas-as-chamadas/chamadas-2026/chamada-no-40-2026/chamada-publica-cnpq-N-40-2026"
+  with patch("daily.document",return_value=(src["listing"],"index",[(u,"Chamada Pública 40/2026"),(u+"?share=true","Chamada"),(u.rsplit("/",1)[0]+"/edital.pdf","Chamada")])):
+   rows,status,_=daily.discover_cnpq(src,dt.date(2026,12,29))
+  self.assertEqual(len(rows),1);self.assertEqual(rows[0]["key"],"cnpq-40-2026")
+ def test_transferegov_valid_expiration_enums(self):
+  src={"source":"transferegov","institution":"TransfereGov","hosts":["example.com"],"listing":"https://example.com/todos-programas"}
+  d={"id_programa":100,"nome_programa":"Educação","sit_programa":"DISPONIBILIZADO","qualificacao_proposta":"Proposta Voluntária","dt_prog_ini_receb_prop":"2026-12-01","dt_prog_fim_receb_prop":"2027-01-01"}
+  with patch("daily.get_json",return_value={"data":[d],"total_pages":1}) as req,patch("daily.now",return_value=self.when()):
+   rows,status,_=daily.discover_transferegov(src,dt.date(2026,12,29),True)
+  self.assertEqual(len(rows),1);self.assertEqual(len(req.call_args_list),3)
+  for call in req.call_args_list:self.assertIn("EXPIRACAO_PROG_",call.args[0]);self.assertNotIn("PROG_NAO_EXPIRADO",call.args[0])
+  self.assertEqual(rows[0]["url"],"https://example.com/todos-programas?id_programa=100")
 if __name__=="__main__":unittest.main()

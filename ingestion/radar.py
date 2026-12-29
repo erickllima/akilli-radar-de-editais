@@ -457,7 +457,7 @@ def collect(candidate):
     # Follow every official regulation/retification attachment on this detail page.
     for url,label in links:
         if url in used or not host_ok(url,candidate["hosts"]): continue
-        if re.search(r"edital|regulamento|retifica|adendo|errata|prorroga",label,re.I) and (".pdf" in url.lower() or "/@@download/" in url):
+        if re.search(r"edital|chamada|regulamento|retifica|adendo|errata|prorroga|cronograma|suspens|revoga",label,re.I) and (".pdf" in url.lower() or "/@@download/" in url):
             u,t,_=collect_document(url,candidate["hosts"],"Anexo oficial"); used.append(u)
             if not t.strip(): raise ValueError("PDF sem texto; requer revisão")
             documents.append(t)

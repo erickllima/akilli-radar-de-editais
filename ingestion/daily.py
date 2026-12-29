@@ -270,7 +270,7 @@ def discover_dou(src,day,sample=False):
     report=[r for _,r in results];ok=sum("articles" in r for r in report)
     print(json.dumps({"dou_coverage":report},ensure_ascii=False),flush=True)
     if not ok:raise RuntimeError("DOU: nenhuma edição consultada")
-    return list(found.values()),"partial",f"DOU Seção 3 regular/extra: {ok}/{len(pairs)} consultas, {sum(r.get('articles',0) for r in report)} registros lidos; janela {days} dias e editais anteriores não exauridos"
+    return sorted(found.values(),key=lambda c:c["dou_notice_only"]),"partial",f"DOU Seção 3 regular/extra: {ok}/{len(pairs)} consultas, {sum(r.get('articles',0) for r in report)} registros lidos; janela {days} dias e editais anteriores não exauridos"
 def discover_html(src,day):
     if src["source"]=="facepe":return discover_facepe(src,day)
     if src["source"]=="cnpq":return discover_cnpq(src,day)
@@ -401,11 +401,14 @@ class Runner:
             pending=self.db.call("radar_ingestion_queue?select=candidate,last_seen_at&status=in.(review,pending,validated)&excluded_at=is.null&candidate->>source=eq."+encoded(src["source"])+"&order=last_seen_at.asc&limit=200")
             pending=[i["candidate"] for i in pending if i["candidate"].get("source")==src["source"] and i["candidate"].get("kind") in ("pncp","html","transferegov") and host_ok(i["candidate"].get("url",""),src["hosts"])]
             candidates=list({c["url"]:c for c in pending+candidates}.values())
+        if src["source"]=="dou":candidates.sort(key=lambda c:bool(c.get("dou_notice_only")))
         if self.sample:candidates=candidates[:2]
         processed=0
         # Persist every discovered URL; expensive validation is bounded, remaining candidates are durable review.
         for c in candidates:
             if c["url"] in self.items:continue
+            if c.get("dou_notice_only"):
+                self.process(c);continue
             if processed>=MAX_CANDIDATES or time.monotonic()-start>450:
                 self.submit(c,None,"review","Validação pendente; limite operacional da fonte",[])
                 continue

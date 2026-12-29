@@ -120,6 +120,16 @@ class DailyTest(unittest.TestCase):
   src={"source":"sebrae-startups","hosts":["sebraestartups.com.br"],"listing":"https://programas.sebraestartups.com.br/index/programas"}
   with patch("daily.sebrae_public_page",return_value=(3,[])):
    with self.assertRaises(ValueError):daily.discover_sebrae(src,dt.date(2026,12,29))
+ def test_full_coverage_no_writes_reports_failed_source(self):
+  config={"1":[{"institution":"A","source":"a","listing":"https://example.com/a"},{"institution":"B","source":"b","listing":"https://example.com/b"}]}
+  def discover(src,day):
+   if src["source"]=="b":raise RuntimeError("source error")
+   return [{"url":"https://example.com/c","source":"a","kind":"html","title":"Call"}],"partial","Bounded"
+  import json
+  with patch("daily.discover_pap",return_value={}),patch.object(daily.Runner,"discover_source",side_effect=discover),patch("daily.Path.write_text") as write,patch("daily.Store",side_effect=AssertionError("No DB access")),patch("daily.Groq",side_effect=AssertionError("No model")):
+   code=daily.run_coverage(config,dt.date(2026,12,29))
+  report=json.loads(write.call_args.args[0])
+  self.assertEqual(code,1);self.assertTrue(report["no_writes"]);self.assertEqual(report["checked"],2);self.assertEqual(report["failed"],1);self.assertEqual(report["candidate_count"],1)
  def test_pilot_blocks_if_catalog_missing(self):
   class DB:
    def catalog(self):return []

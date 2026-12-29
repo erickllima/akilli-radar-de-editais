@@ -247,7 +247,7 @@ def dou_edition(src,date,section):
         body=norm(str(r.get("content") or ""))
         org=str(r.get("hierarchyStr") or "").strip()
         if not title or not org or not re.fullmatch(r"[a-z0-9%._/-]+-\d+",slug,re.I) or ".." in slug or "//" in slug:continue
-        if re.search(r"resultado|homologa|adjudica|extrato de (?:contrato|termo)|concurso público|leilão|dispensa|inexigibilidade|pregão",t):continue
+        if re.search(r"resultado|homologa|adjudica|extrato de (?:contrato|termo)|concurso público|edital de notificação|leilão|dispensa|inexigibilidade|pregão",t):continue
         if not re.search(r"chamad[ao] p[uú]blic[ao]|chamamento p[uú]blico|credenciamento|edital de (?:fomento|sele[çc][ãa]o|apoio)",t) and not (t.startswith("edital") and re.search(r"fomento|inovação|subvenção|bolsas? de pesquisa|chamada pública|chamamento público|seleção de propostas",body)):continue
         link="https://www.in.gov.br/web/dou/-/"+slug
         publication={"source":url,"date":r["pubDate"],"section":r["pubName"],"edition":r.get("editionNumber"),"page":r.get("numberPage"),"title":title}

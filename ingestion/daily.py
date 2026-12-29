@@ -182,14 +182,14 @@ def discover_ministries(src,day):
         def eligible(url,label):
             if not url.startswith(root+"/"):return False
             path=norm(urllib.parse.urlsplit(url).path)
-            if re.search(r"perguntas-frequentes|/noticias/|/servidores/|/licitacoes-e-contratos/|encerrad|anos-anteriores|resultado|homologa|anexo|retifica|errata|revoga|suspens|inexigibilidade|prestacao-de-contas|concurso-publico|/@@",path):return False
+            if re.search(r"perguntas-frequentes|/noticias/|/servidores/|/licitacoes-e-contratos(?:-[0-9]+)?/|encerrad|anos-anteriores|resultado|homologa|anexo|retifica|errata|revoga|suspens|inexigibilidade|prestacao-de-contas|concurso-publico|/@@",path):return False
             if re.search(r"resultado|homologa|retifica|errata|revoga|suspens|encerrad|anos anteriores|anexo",norm(label)):return False
             years=[int(y) for y in re.findall(r"(?<!\d)(20\d{2})(?!\d)",path)]
             if years and max(years)<day.year-1:return False
             return True
         def listing(url,label):
             slug=url.rsplit("/",1)[-1]
-            return bool(re.search(r"^(?:\d+(?:-\d+)*-)?(?:editais(?:-de-chamamento-publico|-e-chamamentos-publicos|-chamamentos-publicos|-abertos|-em-selecao|-\d{4})?|chamamentos-publicos|selecoes-e-chamadas-publicas|inscricoes-abertas|(?:20\d{2}))$",slug,re.I) or norm(label) in ("editais","editais abertos","editais de chamamento público","chamamentos públicos","editais e comunicados","editais memp"))
+            return bool(re.search(r"^(?:\d+(?:-\d+)*-)?(?:editais(?:-de-selecao|-de-chamamento-publico|-e-chamamentos-publicos|-chamamentos-publicos|-abertos|-em-selecao|-\d{4})?|chamamentos-publicos|selecoes-e-chamadas-publicas|inscricoes-abertas|(?:20\d{2}))$",slug,re.I) or norm(label) in ("editais","editais abertos","editais de chamamento público","chamamentos públicos","editais e comunicados","editais memp","editais de chamamento","editais e chamamentos públicos"))
         try:
             available={u:l for u,l in read(root) if eligible(u,l) and listing(u,l)}
         except Exception as exc:return name,[],[],["Página principal: "+str(exc)[:100]]
@@ -212,7 +212,7 @@ def discover_ministries(src,day):
                         if depth==0 and u.startswith(url+"/") and u not in seen:sub.append((u,l))
                         continue
                     # Direct individual pages only. Standalone PDFs and status/archives need distinct adapters.
-                    if not u.startswith(url+"/") or ".pdf" in u.lower() or not re.search(r"edital|chamad[ao]|chamamento|seleção|credenciamento",norm(l)):continue
+                    if not u.startswith(url+"/") or re.search(r"\.(?:pdf|zip|docx?|xlsx?|odt|rar)(?:/|$)",u,re.I) or not re.search(r"edital|chamad[ao]|chamamento|seleção|credenciamento",norm(l)):continue
                     if not re.search(r"edital|chamad[ao]|chamamento|selecao|credenciamento",u.rsplit("/",1)[-1],re.I):continue
                     candidates[u]={"source":src["source"],"institution":name,"hosts":src["hosts"],"url":u,"title":l[:250],"kind":"html"}
             indexes=sorted(dict(sub).items(),key=rank)[:2]
@@ -224,7 +224,8 @@ def discover_ministries(src,day):
     contacted=sum(bool(idx) for _,_,idx,_ in out)
     if not contacted:raise RuntimeError("Nenhum índice ministerial acessível")
     why=f"{len(roots)} órgãos oficiais; índices consultados em {contacted}; {len(found)} links individuais, demais fontes/arquivos/paginação ainda parciais"
-    return list(found.values()),"partial",why
+    ordered=sorted(found.values(),key=lambda c:(0 if "inscricoes-abertas" in c["url"] else 1,0 if str(day.year) in c["url"] else 1, c["url"]))
+    return ordered,"partial",why
 
 def discover_html(src,day):
     if src["source"]=="facepe":return discover_facepe(src,day)

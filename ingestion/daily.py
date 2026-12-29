@@ -439,22 +439,19 @@ class Runner:
             self.submit(c,row,"open",None,x["evidence"])
         except Exception as exc:
             self.submit(c,None,"review","Validação documental pendente: "+str(exc)[:250],[])
-    def run_source(self,src,day):
-        start=time.monotonic()
+    def discover_source(self,src,day):
         if src["kind"]=="pncp":
             candidates,coverage,why=discover_pncp(src,day,self.sample)
         elif src["kind"]=="transferegov":
             candidates,coverage,why=discover_transferegov(src,day,self.sample)
         elif src["source"]=="dou":
             candidates,coverage,why=discover_dou(src,day,self.sample)
-            start=time.monotonic()
         elif src["source"]=="ministerios":
             candidates,coverage,why=discover_ministries(src,day)
-            start=time.monotonic() # Separate bounded discovery from document validation.
         elif src["kind"] in ("directory","discovery_only"):
             final,txt,links=document(src["listing"],src["hosts"])
             if not txt.strip():raise ValueError("índice vazio")
-            return {"name":src["institution"],"status":"partial","evidence":final,"limitations":"Diretório consultado; chamadas individuais ainda requerem adaptador dedicado","links":len(links)}
+            return [],"partial",f"Diretório consultado, {len(links)} links; chamadas individuais ainda requerem adaptador dedicado"
         else:
             supplemental=self.pap.get(src["source"],[])
             try:candidates,coverage,why=discover_html(src,day)
@@ -465,6 +462,10 @@ class Runner:
                 candidates=list({c["url"]:c for c in supplemental+candidates}.values())
                 why+=f"; MCTI RSS: {len(supplemental)} links oficiais complementares, não exaustivos"
             if self.pap_error:why+="; RSS complementar indisponível"
+        return candidates,coverage,why
+    def run_source(self,src,day):
+        candidates,coverage,why=self.discover_source(src,day)
+        start=time.monotonic()
         if self.db:
             pending=self.db.call("radar_ingestion_queue?select=candidate,last_seen_at&status=in.(review,pending,validated)&excluded_at=is.null&candidate->>source=eq."+encoded(src["source"])+"&order=last_seen_at.asc&limit=200")
             pending=[i["candidate"] for i in pending if i["candidate"].get("source")==src["source"] and i["candidate"].get("kind") in ("pncp","html","transferegov") and host_ok(i["candidate"].get("url",""),src["hosts"])]
@@ -508,6 +509,32 @@ class Runner:
                 self.checkpoint()
         receipt=self.checkpoint(True)
         return receipt
+def run_coverage(config,day):
+    """Full configured-source discovery, no credentials/DB writes or Groq validation."""
+    runner=Runner()
+    try:runner.pap=discover_pap(config)
+    except Exception as exc:runner.pap_error=str(exc)[:100]
+    tasks=[(lot,src) for lot,rows in config.items() for src in rows]
+    def inspect(task):
+        lot,src=task
+        print(json.dumps({"coverage_start":src["institution"],"lot":lot},ensure_ascii=False),flush=True)
+        try:
+            rows,status,why=runner.discover_source(src,day)
+            return lot,{"name":src["institution"],"source":src["source"],"status":status,"candidates":len(rows),"evidence":src["listing"],"limitations":why},[{k:c.get(k) for k in ("source","institution","url","title","key","kind")} for c in rows]
+        except Exception as exc:return lot,{"name":src["institution"],"source":src["source"],"status":"failed","evidence":src["listing"],"limitations":type(exc).__name__+": "+str(exc)[:200]},[]
+    result={str(i):{"status":"partial","sources":[]} for i in range(1,7)};manifest={}
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        for lot,report,rows in pool.map(inspect,tasks):
+            result[lot]["sources"].append(report)
+            for c in rows:manifest[c["url"]]=c
+            print(json.dumps({"coverage_result":report},ensure_ascii=False),flush=True)
+    checked=sum(len(lot["sources"]) for lot in result.values())
+    failed=sum(r["status"]=="failed" for lot in result.values() for r in lot["sources"])
+    report={"mode":"coverage-only","day":str(day),"checked":checked,"failed":failed,"candidate_count":len(manifest),"coverage":result,"manifest":list(manifest.values()),"no_writes":True}
+    Path("radar-actions-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
+    print(json.dumps({k:v for k,v in report.items() if k not in ("coverage","manifest")},ensure_ascii=False),flush=True)
+    return 1 if checked!=len(tasks) or failed else 0
+
 def run_persistence_pilot(db,day):
     """Manual test: revalidate exactly two known existing PNCP records, no new inserts."""
     expected_keys={"pncp-13676788000100-1-000133-2026","pncp-13701966000106-1-000191-2026"}
@@ -539,8 +566,11 @@ def run_persistence_pilot(db,day):
     return 0
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));p.add_argument("--sample",action="store_true");p.add_argument("--pilot",action="store_true");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));p.add_argument("--sample",action="store_true");p.add_argument("--pilot",action="store_true");p.add_argument("--coverage",action="store_true");args=p.parse_args()
     day=now().astimezone(RECIFE).date()
+    if args.coverage:
+        if args.apply or args.preflight or args.pilot or args.sample or args.lot:raise SystemExit("Cobertura somente sem escrita e sem opções adicionais")
+        return run_coverage(json.loads((ROOT/"ingestion/sources.json").read_text()),day)
     db=Store() if args.apply or args.preflight or args.pilot else None
     if args.pilot:
         if args.apply or args.sample or args.preflight or args.lot or os.getenv("GITHUB_ACTIONS")!="true":raise SystemExit("Piloto somente via Actions e sem outras opções")

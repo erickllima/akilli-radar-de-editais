@@ -227,6 +227,50 @@ def discover_ministries(src,day):
     ordered=sorted(found.values(),key=lambda c:(0 if "inscricoes-abertas" in c["url"] else 1,0 if str(day.year) in c["url"] else 1, c["url"]))
     return ordered,"partial",why
 
+def dou_edition(src,date,section):
+    """Read the public journal's own JSON payload, never execute page scripts."""
+    stamp=date.strftime("%d-%m-%Y")
+    url=src["listing"]+"?"+urllib.parse.urlencode({"data":stamp,"secao":section})
+    raw,final,_=request(url,hosts=src["hosts"],limit=12_000_000,retries=1)
+    m=re.search(rb'<script\s+id="params"\s+type="application/json"\s*>(.*?)</script>',raw,re.S)
+    if not m:raise ValueError("DOU: payload oficial indisponível")
+    data=json.loads(m.group(1))
+    if data.get("dateUrl")!=stamp or not isinstance(data.get("jsonArray"),list):raise ValueError("DOU: data/lista divergente")
+    expected=["DO3"] if section=="do3" else ["DO3E","DO3_EXTRA_A","DO3_EXTRA_B","DO3_EXTRA_C","DO3_EXTRA_D"]
+    if not data.get("section") or not set(data["section"].split(",")).issubset(expected):raise ValueError("DOU: seção divergente")
+    found={}
+    for r in data["jsonArray"]:
+        if r.get("pubDate")!=date.strftime("%d/%m/%Y") or r.get("pubName") not in expected:continue
+        title=" ".join(str(r.get("title") or "").split())
+        t=norm(title)
+        slug=str(r.get("urlTitle") or "")
+        body=norm(str(r.get("content") or ""))
+        org=str(r.get("hierarchyStr") or "").strip()
+        if not title or not org or not re.fullmatch(r"[a-z0-9%._/-]+-\d+",slug,re.I) or ".." in slug or "//" in slug:continue
+        if re.search(r"resultado|homologa|adjudica|extrato de (?:contrato|termo)|concurso público|leilão|dispensa|inexigibilidade|pregão",t):continue
+        if not re.search(r"chamad[ao] p[uú]blic[ao]|chamamento p[uú]blico|credenciamento|edital de (?:fomento|sele[çc][ãa]o|apoio)",t) and not (t.startswith("edital") and re.search(r"fomento|inovação|subvenção|bolsas? de pesquisa|chamada pública|chamamento público|seleção de propostas",body)):continue
+        link="https://www.in.gov.br/web/dou/-/"+slug
+        publication={"source":url,"date":r["pubDate"],"section":r["pubName"],"edition":r.get("editionNumber"),"page":r.get("numberPage"),"title":title}
+        # Notices often omit the full rules; a DOU publication is not automatically an edital.
+        notice=not t.startswith("edital") or bool(re.search(r"retifica|errata|prorroga|suspens|revoga|cancel",t))
+        found[link]={"source":"dou","institution":org.split("/")[-1],"hosts":src["hosts"],"url":link,"title":title,"kind":"html","dou_notice_only":notice,"dou_publication":publication}
+    return list(found.values()),len(data["jsonArray"]),url
+
+def discover_dou(src,day,sample=False):
+    days=1 if sample else 7
+    pairs=[(day-dt.timedelta(days=i),section) for i in range(days) for section in ("do3","do3e")]
+    def get(pair):
+        date,section=pair
+        try:
+            found,count,url=dou_edition(src,date,section)
+            return found,{"date":str(date),"section":section,"articles":count,"url":url}
+        except Exception as exc:return [],{"date":str(date),"section":section,"error":str(exc)[:150]}
+    with ThreadPoolExecutor(max_workers=4) as pool:results=list(pool.map(get,pairs))
+    found={c["url"]:c for rows,_ in results for c in rows}
+    report=[r for _,r in results];ok=sum("articles" in r for r in report)
+    print(json.dumps({"dou_coverage":report},ensure_ascii=False),flush=True)
+    if not ok:raise RuntimeError("DOU: nenhuma edição consultada")
+    return list(found.values()),"partial",f"DOU Seção 3 regular/extra: {ok}/{len(pairs)} consultas, {sum(r.get('articles',0) for r in report)} registros lidos; janela {days} dias e editais anteriores não exauridos"
 def discover_html(src,day):
     if src["source"]=="facepe":return discover_facepe(src,day)
     if src["source"]=="cnpq":return discover_cnpq(src,day)
@@ -305,6 +349,8 @@ class Runner:
             d=get_json(c["evidence_url"],["pncp.gov.br"])
             row,decision,reason=pncp_extract(c,d,now())
             self.submit(c,row,decision,reason,[{"source":c["evidence_url"],"data":d}]);return
+        if c.get("dou_notice_only"):
+            self.submit(c,None,"review","Aviso/retificação DOU: consultar edital completo e conciliar eventual registro existente",[c["dou_publication"]]);return
         try:
             final,txt,used=collect(c)
             if self.groq is None:self.groq=Groq()
@@ -331,6 +377,9 @@ class Runner:
             candidates,coverage,why=discover_pncp(src,day,self.sample)
         elif src["kind"]=="transferegov":
             candidates,coverage,why=discover_transferegov(src,day,self.sample)
+        elif src["source"]=="dou":
+            candidates,coverage,why=discover_dou(src,day,self.sample)
+            start=time.monotonic()
         elif src["source"]=="ministerios":
             candidates,coverage,why=discover_ministries(src,day)
             start=time.monotonic() # Separate bounded discovery from document validation.

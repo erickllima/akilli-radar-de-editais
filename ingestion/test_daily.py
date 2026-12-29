@@ -81,6 +81,19 @@ class DailyTest(unittest.TestCase):
   with patch("daily.get_json",side_effect=[{"data":[self.sample()],"totalPaginas":1},ValueError("invalid JSON")]):
    rows,status,why=daily.discover_pncp({},dt.date(2026,12,29),True)
   self.assertEqual(len(rows),1);self.assertIn("invalid JSON",why)
+ def test_ministry_root_index_and_content_only(self):
+  base="https://www.gov.br"
+  directory=base+"/diretorio"
+  root=base+"/memp/pt-br"
+  idx=root+"/editais"
+  src={"source":"ministerios","institution":"Ministérios federais","hosts":["www.gov.br"],"listing":directory}
+  pages={directory:f'<a href="http://www.gov.br/memp/pt-br/">Ministério do Empreendedorismo</a><a href="{base}/other/pt-br">Outra instituição</a>',root:f'<a href="{idx}">Editais</a>',idx:f'<a href="{idx}/edital-nav">Edital de menu</a><main><a href="{idx}/edital-no-1">Edital 1</a><a href="{idx}/edital-no-1?share=1">Edital 1</a><a href="{idx}/edital-no-2-2023">Edital antigo</a><a href="{idx}/edital-resultado">Resultado</a><a href="{idx}/edital-archive.zip">Edital arquivo</a><a href="https://evil.test/edital">Edital externo</a></main>'}
+  def req(url,**kw):return pages[url].encode(),url,"text/html"
+  with patch("daily.request",side_effect=req):
+   rows,status,why=daily.discover_ministries(src,dt.date(2026,12,29))
+  self.assertEqual([r["url"] for r in rows],[idx+"/edital-no-1"])
+  self.assertEqual(status,"partial")
+  self.assertIn("índices consultados em 1",why)
  def test_pilot_blocks_if_catalog_missing(self):
   class DB:
    def catalog(self):return []

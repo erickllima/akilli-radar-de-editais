@@ -210,7 +210,7 @@
     {
       "institution": "FAPESP",
       "source": "fapesp",
-      "listing": "https://fapesp.br/",
+      "listing": "https://fapesp.br/chamadas/",
       "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
       "hosts": [
         "fapesp.br"

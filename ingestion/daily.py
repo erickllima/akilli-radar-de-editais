@@ -8,6 +8,8 @@ from radar import Store, Groq, document, collect, validate, request, areas, now,
 ROOT=Path(__file__).resolve().parents[1]
 RECIFE=ZoneInfo("America/Recife")
 MAX_CANDIDATES=int(os.getenv("RADAR_MAX_PER_SOURCE","8"))
+MAX_SEMANTIC_PER_SOURCE=int(os.getenv("RADAR_MAX_SEMANTIC_PER_SOURCE","2"))
+VALIDATION_SECONDS=int(os.getenv("RADAR_VALIDATION_SECONDS","3300"))
 FIELDS=("status","deadline","deadline_precision","evidence_url")
 PNCP="https://pncp.gov.br/api/consulta/v1"
 def encoded(v): return urllib.parse.quote(str(v),safe="")
@@ -368,7 +370,7 @@ def discover_pap(config):
 def expected(row): return {k:row.get(k) for k in FIELDS}
 class Runner:
     def __init__(self,db=None):
-        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False;self.pilot=False;self.pap={};self.pap_error=None
+        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False;self.pilot=False;self.pap={};self.pap_error=None;self.semantic_until=None
     def rpc(self,name,args):return self.db.call("rpc/"+name,"POST",args)
     def begin(self,day):
         # Recover only a running Actions-owned receipt; never adopt the legacy run.
@@ -418,6 +420,7 @@ class Runner:
                 final=c|{"url":u};used=[u]
             else:final,txt,used=collect(c)
             if self.groq is None:self.groq=Groq()
+            self.groq.stop_at=self.semantic_until
             x=self.groq.extract(final,txt)
             x["application_url"]=None
             row=validate(x,final,txt,now())
@@ -463,8 +466,9 @@ class Runner:
                 why+=f"; MCTI RSS: {len(supplemental)} links oficiais complementares, não exaustivos"
             if self.pap_error:why+="; RSS complementar indisponível"
         return candidates,coverage,why
-    def run_source(self,src,day):
-        candidates,coverage,why=self.discover_source(src,day)
+    def run_source(self,src,day,discovery=None):
+        if isinstance(discovery,Exception):raise discovery
+        candidates,coverage,why=discovery if discovery is not None else self.discover_source(src,day)
         start=time.monotonic()
         if self.db:
             pending=self.db.call("radar_ingestion_queue?select=candidate,last_seen_at&status=in.(review,pending,validated)&excluded_at=is.null&candidate->>source=eq."+encoded(src["source"])+"&order=last_seen_at.asc&limit=200")
@@ -473,21 +477,24 @@ class Runner:
         if src["source"]=="dou":candidates.sort(key=lambda c:bool(c.get("dou_notice_only")))
         if src["source"]=="sebrae-startups":candidates.sort(key=lambda c:bool(c.get("sebrae_non_call")))
         if self.sample:candidates=candidates[:2]
-        processed=0
+        processed=0;deferred=0
         # Persist every discovered URL; expensive validation is bounded, remaining candidates are durable review.
         for c in candidates:
             if c["url"] in self.items:continue
-            if c.get("dou_notice_only"):
+            if c.get("dou_notice_only") or c.get("sebrae_non_call"):
                 self.process(c);continue
-            if processed>=MAX_CANDIDATES or time.monotonic()-start>450:
-                self.submit(c,None,"review","Validação pendente; limite operacional da fonte",[])
+            semantic=c["kind"]=="html"
+            limit=MAX_SEMANTIC_PER_SOURCE if semantic and self.db else MAX_CANDIDATES
+            if processed>=limit or time.monotonic()-start>450 or (semantic and self.semantic_until is not None and time.monotonic()>=self.semantic_until):
+                self.submit(c,None,"review","Validação pendente; limite operacional da fonte ou da janela diária",c.get("evidence",[]));deferred+=1
                 continue
             try:self.process(c)
             except Exception as err:self.submit(c,None,"review","Falha de consulta: "+str(err)[:220],[])
             processed+=1
-        return {"name":src["institution"],"status":coverage,"evidence":src["listing"],"candidates":len(candidates),"processed":processed,"limitations":why}
+        return {"name":src["institution"],"status":coverage,"evidence":src["listing"],"candidates":len(candidates),"processed":processed,"deferred":deferred,"limitations":why+(f"; {deferred} candidatos aguardam validação" if deferred else "")}
     def run(self,config,day):
-        if self.db:self.begin(day)
+        if self.db:
+            self.begin(day);self.semantic_until=time.monotonic()+VALIDATION_SECONDS
         if not self.sample:
             try:
                 self.pap=discover_pap(config)
@@ -495,13 +502,26 @@ class Runner:
             except Exception as exc:
                 self.pap_error=str(exc)[:100]
                 print(json.dumps({"pap_supplemental_error":self.pap_error},ensure_ascii=False),flush=True)
+        discoveries={}
+        if self.db:
+            # Read every source first, independently of the Groq throttle and before staging.
+            targets=[src for lot,rows in config.items() for src in rows if src["institution"] not in {r["name"] for r in self.coverage.get(lot,{}).get("sources",[]) if r.get("status")=="complete"}]
+            def read(src):
+                print(json.dumps({"discovery_start":src["institution"]},ensure_ascii=False),flush=True)
+                try:
+                    result=self.discover_source(src,day)
+                    print(json.dumps({"discovery_result":src["institution"],"candidates":len(result[0]),"status":result[1]},ensure_ascii=False),flush=True)
+                    return src["source"],result
+                except Exception as exc:return src["source"],exc
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                discoveries=dict(pool.map(read,targets))
         for lot in range(1,7):
             sources=self.coverage.get(str(lot),{}).get("sources",[])
             tried={i["name"] for i in sources if i.get("status")=="complete"}
             for src in config[str(lot)]:
                 if src["institution"] in tried:continue
                 print(json.dumps({"source_start":src["institution"],"lot":lot},ensure_ascii=False),flush=True)
-                try:r=self.run_source(src,day)
+                try:r=self.run_source(src,day,discoveries.get(src["source"]))
                 except Exception as exc:r={"name":src["institution"],"status":"failed","evidence":src["listing"],"limitations":type(exc).__name__+": "+str(exc)[:200]}
                 print(json.dumps({"source_result":r},ensure_ascii=False),flush=True)
                 sources=[i for i in sources if i["name"]!=r["name"]]+[r]

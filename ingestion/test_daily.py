@@ -130,6 +130,15 @@ class DailyTest(unittest.TestCase):
    code=daily.run_coverage(config,dt.date(2026,12,29))
   report=json.loads(write.call_args.args[0])
   self.assertEqual(code,1);self.assertTrue(report["no_writes"]);self.assertEqual(report["checked"],2);self.assertEqual(report["failed"],1);self.assertEqual(report["candidate_count"],1)
+ def test_semantic_budget_defers_candidate_without_model(self):
+  class DB:
+   def call(self,*args,**kwargs):return []
+  src={"source":"test","institution":"Test","hosts":["example.com"],"listing":"https://example.com/"}
+  c={"source":"test","kind":"html","institution":"Test","url":"https://example.com/edital-1","title":"Edital 1","hosts":["example.com"]}
+  r=daily.Runner(DB());r.semantic_until=0
+  with patch.object(r,"process",side_effect=AssertionError("Model should not run")),patch.object(r,"submit") as submit:
+   result=r.run_source(src,dt.date(2026,12,29),([c],"partial","index"))
+  self.assertEqual(result["deferred"],1);self.assertEqual(result["processed"],0);self.assertEqual(submit.call_args.args[2],"review")
  def test_pilot_blocks_if_catalog_missing(self):
   class DB:
    def catalog(self):return []

@@ -1,5 +1,5 @@
 """Persistent daily Radar runner. No writes without --apply. Receipt v2 is authoritative."""
-import argparse, datetime as dt, json, os, re, sys, time, urllib.parse
+import argparse, datetime as dt, json, os, re, sys, time, urllib.parse, xml.etree.ElementTree as ET
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from radar import Store, Groq, document, collect, validate, request, areas, now, host_ok, norm, parse_html
@@ -164,10 +164,31 @@ def discover_html(src,day):
         found[u]={k:src[k] for k in ("source","institution","hosts")} | {"url":u,"title":label[:250],"kind":"html"}
     # Generic link crawler is discovery, never proof that the source was exhausted.
     return list(found.values()),"partial","Índice consultado; seleção heurística, documentos e paginação não exaustivos"
+PAP_FEED="https://pap.mcti.gov.br/api/editais.rss"
+def discover_pap(config):
+    """Supplemental official MCTI index; never publish based on RSS metadata."""
+    raw,_,_=request(PAP_FEED,hosts=["pap.mcti.gov.br"],limit=2_000_000,retries=2)
+    if re.search(br"<!DOCTYPE|<!ENTITY",raw,re.I):raise ValueError("RSS com declaração externa")
+    root=ET.fromstring(raw)
+    if root.tag!="rss" or root.find("channel") is None:raise ValueError("RSS MCTI inválido")
+    official={norm(src["institution"]):src for batch in config.values() for src in batch if src["kind"]=="html" and src["source"] not in ("facepe","cnpq","fapesp")}
+    found={}
+    for item in root.findall("./channel/item"):
+        src=official.get(norm(item.findtext("category") or ""))
+        if not src:continue
+        url=(item.findtext("link") or "").strip()
+        if not host_ok(url,src["hosts"]):continue
+        path=urllib.parse.urlsplit(url).path
+        if src["source"]=="capes" and not path.startswith("/capes/"):continue
+        if src["source"]=="fapesb" and urllib.parse.urlsplit(url).hostname=="www.ba.gov.br" and not path.startswith("/fapesb/"):continue
+        title=" ".join((item.findtext("title") or "").split())
+        if not title:continue
+        found.setdefault(src["source"],{})[url]={k:src[k] for k in ("source","institution","hosts")} | {"url":url,"title":title,"kind":"html"}
+    return {k:list(v.values()) for k,v in found.items()}
 def expected(row): return {k:row.get(k) for k in FIELDS}
 class Runner:
     def __init__(self,db=None):
-        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False;self.pilot=False
+        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False;self.pilot=False;self.pap={};self.pap_error=None
     def rpc(self,name,args):return self.db.call("rpc/"+name,"POST",args)
     def begin(self,day):
         # Recover only a running Actions-owned receipt; never adopt the legacy run.
@@ -237,7 +258,15 @@ class Runner:
             if not txt.strip():raise ValueError("índice vazio")
             return {"name":src["institution"],"status":"partial","evidence":final,"limitations":"Diretório consultado; chamadas individuais ainda requerem adaptador dedicado","links":len(links)}
         else:
-            candidates,coverage,why=discover_html(src,day)
+            supplemental=self.pap.get(src["source"],[])
+            try:candidates,coverage,why=discover_html(src,day)
+            except Exception as exc:
+                if not supplemental:raise
+                candidates=[];coverage="partial";why="Índice direto indisponível: "+str(exc)[:100]
+            if supplemental:
+                candidates=list({c["url"]:c for c in supplemental+candidates}.values())
+                why+=f"; MCTI RSS: {len(supplemental)} links oficiais complementares, não exaustivos"
+            if self.pap_error:why+="; RSS complementar indisponível"
         if self.db:
             pending=self.db.call("radar_ingestion_queue?select=candidate,last_seen_at&status=in.(review,pending,validated)&excluded_at=is.null&candidate->>source=eq."+encoded(src["source"])+"&order=last_seen_at.asc&limit=200")
             pending=[i["candidate"] for i in pending if i["candidate"].get("source")==src["source"] and i["candidate"].get("kind") in ("pncp","html","transferegov") and host_ok(i["candidate"].get("url",""),src["hosts"])]
@@ -256,6 +285,13 @@ class Runner:
         return {"name":src["institution"],"status":coverage,"evidence":src["listing"],"candidates":len(candidates),"processed":processed,"limitations":why}
     def run(self,config,day):
         if self.db:self.begin(day)
+        if not self.sample:
+            try:
+                self.pap=discover_pap(config)
+                print(json.dumps({"pap_supplemental":{k:len(v) for k,v in self.pap.items()}},ensure_ascii=False),flush=True)
+            except Exception as exc:
+                self.pap_error=str(exc)[:100]
+                print(json.dumps({"pap_supplemental_error":self.pap_error},ensure_ascii=False),flush=True)
         for lot in range(1,7):
             sources=self.coverage.get(str(lot),{}).get("sources",[])
             tried={i["name"] for i in sources if i.get("status")=="complete"}

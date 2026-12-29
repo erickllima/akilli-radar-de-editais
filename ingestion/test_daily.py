@@ -53,6 +53,12 @@ class DailyTest(unittest.TestCase):
   with patch("daily.document",return_value=(src["listing"],"index",[(u,"Chamada Pública 40/2026"),(u+"?share=true","Chamada"),(u.rsplit("/",1)[0]+"/edital.pdf","Chamada")])):
    rows,status,_=daily.discover_cnpq(src,dt.date(2026,12,29))
   self.assertEqual(len(rows),1);self.assertEqual(rows[0]["key"],"cnpq-40-2026")
+ def test_pap_only_verified_origin_candidates(self):
+  src={"source":"capes","institution":"CAPES","hosts":["www.gov.br"],"kind":"html"}
+  xml='<rss><channel><item><category>CAPES</category><link>https://www.gov.br/capes/pt-br/edital</link><title>CAPES: Edital</title></item><item><category>CAPES</category><link>https://www.gov.br/other/edital</link><title>Invalid path</title></item><item><category>CAPES</category><link>https://evil.test/edital</link><title>Invalid host</title></item></channel></rss>'
+  with patch("daily.request",return_value=(xml.encode(),daily.PAP_FEED,"application/rss+xml")):
+   rows=daily.discover_pap({"2":[src]})
+  self.assertEqual(len(rows["capes"]),1);self.assertEqual(rows["capes"][0]["url"],"https://www.gov.br/capes/pt-br/edital");self.assertNotIn("deadline",rows["capes"][0])
  def test_fapesp_only_open_panel_unique_detail(self):
   src={"source":"fapesp","institution":"FAPESP","hosts":["fapesp.br"],"listing":"https://fapesp.br/chamadas/"}
   html='<h3><a href="https://fapesp.br/111">Menu</a></h3><b>Abertas (Todas)</b><h3><a href="https://fapesp.br/18515">PIPE</a></h3><h3><a href="http://www.fapesp.br/18515">PIPE duplicate</a></h3><h3><a href="https://evil.example/44">Fake</a></h3><b>Chamadas Próprias</b><h3><a href="https://fapesp.br/222">Other</a></h3>'

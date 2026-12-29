@@ -146,10 +146,10 @@
     {
       "institution": "SENAI",
       "source": "senai",
-      "listing": "https://www.portaldaindustria.com.br/senai/",
-      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "listing": "https://www.portaldaindustria.com.br/canais/plataforma-inovacao-para-industria/",
+      "pattern": "/canais/plataforma-inovacao-para-industria/categoria/[^/?#]+/?$",
       "hosts": [
-        "www.portaldaindustria.com.br"
+        "portaldaindustria.com.br"
       ],
       "kind": "html"
     }
@@ -251,10 +251,11 @@
     {
       "institution": "FUNCAP",
       "source": "funcap",
-      "listing": "https://www.funcap.ce.gov.br/",
-      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "listing": "https://www.ce.gov.br/funcap/",
+      "pattern": "/funcap/[^?#]*(?:edital|chamada|chamamento|fomento)[^?#]*",
       "hosts": [
-        "www.funcap.ce.gov.br"
+        "www.ce.gov.br",
+        "funcap.ce.gov.br"
       ],
       "kind": "html"
     },
@@ -321,8 +322,8 @@
     {
       "institution": "FAPESQ",
       "source": "fapesq",
-      "listing": "https://fapesq.rpp.br/",
-      "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
+      "listing": "https://fapesq.rpp.br/editais/editais-2026",
+      "pattern": "/editais/editais-2026/[^?#]+\\.pdf(?:/view)?$",
       "hosts": [
         "fapesq.rpp.br"
       ],
@@ -401,10 +402,10 @@
     {
       "institution": "FAPEAL",
       "source": "fapeal",
-      "listing": "https://www.fapeal.br/",
+      "listing": "https://www.fapeal.br/pesquisador/editais/",
       "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
       "hosts": [
-        "www.fapeal.br"
+        "fapeal.br"
       ],
       "kind": "html"
     },
@@ -431,7 +432,7 @@
     {
       "institution": "FAPDF",
       "source": "fapdf",
-      "listing": "https://www.fap.df.gov.br/",
+      "listing": "https://www.fap.df.gov.br/editais-fapdf-20261",
       "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
       "hosts": [
         "www.fap.df.gov.br"
@@ -451,7 +452,7 @@
     {
       "institution": "FAPERN",
       "source": "fapern",
-      "listing": "https://www.fapern.rn.gov.br/",
+      "listing": "https://www.fapern.rn.gov.br/documentos/Editais/Editais%202026/",
       "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
       "hosts": [
         "www.fapern.rn.gov.br"

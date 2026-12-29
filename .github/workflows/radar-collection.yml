@@ -7,7 +7,7 @@ on:
       mode:
         description: 'Teste sem escrita ou coleta persistente (produção)'
         type: choice
-        options: [preflight, collect]
+        options: [preflight, sample, collect]
         default: preflight
   schedule:
     - cron: '0 10 * * *'
@@ -41,6 +41,11 @@ jobs:
         with: {python-version: '3.12'}
       - name: Preflight (read only)
         run: python ingestion/daily.py --preflight
+      - name: Source sample (no writes)
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'sample'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y poppler-utils
+          python ingestion/daily.py --sample
       - name: Collect and verify
         if: (github.event_name == 'schedule' || inputs.mode == 'collect') && vars.RADAR_ACTIONS_ENABLED == 'true'
         run: |

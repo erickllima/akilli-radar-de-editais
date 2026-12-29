@@ -219,7 +219,7 @@ def unpack_group(data,fields,passages):
 
 class Groq:
     def __init__(self):
-        self.key=os.environ["GROQ_API_KEY"]; self.used=0; self.calls=0; self.failed_calls=0; self.reserved_failed=0; self.last_call=0
+        self.key=os.environ["GROQ_API_KEY"]; self.used=0; self.calls=0; self.failed_calls=0; self.reserved_failed=0; self.last_call=0; self.stop_at=None
         self.budget=int(os.environ.get("RADAR_TOKEN_BUDGET","150000"))
         self.model=os.environ.get("GROQ_MODEL",MODEL)
     def chat(self, system, data, structured=False):
@@ -232,8 +232,10 @@ class Groq:
         if structured:
             body["response_format"]={"type":"json_schema","json_schema":{"name":"opportunity","strict":True,"schema":structured if isinstance(structured,dict) else schema()}}
         # Space requests to respect the free-tier rolling TPM window.
-        if self.last_call:
-            time.sleep(max(0,61-(time.monotonic()-self.last_call)))
+        pause=max(0,61-(time.monotonic()-self.last_call)) if self.last_call else 0
+        if self.stop_at is not None and time.monotonic()+pause+60>=self.stop_at:
+            raise ValueError("Janela diária de validação semântica encerrada")
+        if pause:time.sleep(pause)
         self.last_call=time.monotonic()
         self.calls+=1
         try:
@@ -249,6 +251,8 @@ class Groq:
                     self.reserved_failed+=reserve
                     if self.used+self.reserved_failed+reserve>self.budget:
                         raise ValueError("Orçamento de tokens esgotado na retentativa") from exc
+                    if self.stop_at is not None and time.monotonic()+61*(attempt+1)+60>=self.stop_at:
+                        raise ValueError("Janela diária de validação semântica encerrada") from exc
                     time.sleep(61*(attempt+1))
                     self.last_call=time.monotonic()
                     self.calls+=1

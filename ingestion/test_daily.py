@@ -94,6 +94,19 @@ class DailyTest(unittest.TestCase):
   self.assertEqual([r["url"] for r in rows],[idx+"/edital-no-1"])
   self.assertEqual(status,"partial")
   self.assertIn("índices consultados em 1",why)
+ def test_dou_json_identity_and_notice(self):
+  src={"listing":"https://www.in.gov.br/leiturajornal","hosts":["www.in.gov.br"]}
+  day=dt.date(2026,12,29)
+  row={"pubDate":"29/12/2026","pubName":"DO3","urlTitle":"aviso-de-chamamento-publico-123","title":"AVISO DE CHAMAMENTO PÚBLICO","hierarchyStr":"Ministério X/Secretaria Y","editionNumber":"244","numberPage":"8"}
+  data={"dateUrl":"29-12-2026","section":"DO3","jsonArray":[row,row|{"pubDate":"28/12/2026"},row|{"urlTitle":"resultado-123","title":"RESULTADO DA CHAMADA PÚBLICA"},row|{"urlTitle":"../evil-123"}]}
+  import json
+  raw=('<script id="params" type="application/json">'+json.dumps(data)+'</script>').encode()
+  with patch("daily.request",return_value=(raw,src["listing"],"text/html")):
+   rows,count,url=daily.dou_edition(src,day,"do3")
+   with self.assertRaises(ValueError):daily.dou_edition(src,day,"do3e")
+  self.assertEqual(count,4);self.assertEqual(len(rows),1)
+  self.assertEqual(rows[0]["url"],"https://www.in.gov.br/web/dou/-/aviso-de-chamamento-publico-123")
+  r=daily.Runner();r.process(rows[0]);self.assertEqual(r.items[rows[0]["url"]]["outcome"],"review")
  def test_pilot_blocks_if_catalog_missing(self):
   class DB:
    def catalog(self):return []

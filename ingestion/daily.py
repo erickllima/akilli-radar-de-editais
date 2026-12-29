@@ -1,0 +1,210 @@
+"""Persistent daily Radar runner. No writes without --apply. Receipt v2 is authoritative."""
+import argparse, datetime as dt, json, os, re, sys, time, urllib.parse
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from radar import Store, Groq, document, collect, validate, request, areas, now, host_ok, norm
+
+ROOT=Path(__file__).resolve().parents[1]
+RECIFE=ZoneInfo("America/Recife")
+MAX_CANDIDATES=int(os.getenv("RADAR_MAX_PER_SOURCE","8"))
+FIELDS=("status","deadline","deadline_precision","evidence_url")
+PNCP="https://pncp.gov.br/api/consulta/v1"
+def encoded(v): return urllib.parse.quote(str(v),safe="")
+def get_json(url,hosts):
+    raw,_,_=request(url,hosts=hosts,retries=2)
+    return json.loads(raw)
+def local_time(value,end=False):
+    if not value: return None
+    if len(value)==10:
+        return dt.datetime.combine(dt.date.fromisoformat(value),dt.time(23,59) if end else dt.time(),RECIFE)
+    x=dt.datetime.fromisoformat(value.replace("Z","+00:00"))
+    return x.replace(tzinfo=RECIFE) if x.tzinfo is None else x
+def interest(title):
+    t=norm(title)
+    tests=[("Saúde e biotecnologia",r"saúde|médic|medicamento|hospital|odontol"),("Agro, alimentos e GeoTech",r"agricultura|aliment|agro|rural"),("Educação",r"educa|escol|ensino|formaç"),("Cultura e economia criativa",r"cultur|artist|música|teatro|artes"),("IA, dados e automação",r"inteligência artificial|automação|ciência de dados"),("Software e SaaS",r"software|sistema informatizado|desenvolvimento de sistemas"),("Meio ambiente e clima",r"clima|ambient|reciclagem|saneamento|resíduos"),("Impacto social e inclusão",r"social|acessibilidade|inclus"),("Mobilidade e cidades",r"mobilidade|transporte|urban"),("Energia e indústria",r"energia|industrial|indústria"),("Pesquisa, ciência e P&D",r"pesquisa|científic|ciência"),("Startups e empreendedorismo",r"startup|empreendedor|incubação|aceleração"),("Esporte",r"esport"),("Turismo",r"turismo")]
+    return [x for x,p in tests if re.search(p,t) and x in areas()][:3] or ["Outros"]
+def pncp_candidate(d):
+    ident=str(d.get("numeroControlePNCP",""))
+    m=re.fullmatch(r"(\d{14})-1-(\d+)/([0-9]{4})",ident)
+    if not m: raise ValueError("identidade PNCP inválida")
+    cnpj,seq,year=m.groups()
+    p=f"{cnpj}/{year}/{int(seq)}"
+    return {"theme":(d.get("objetoCompra") or ident)[:200],"resource_type":"Compras Públicas","interests":interest(d.get("objetoCompra") or ident),"source":"pncp","institution":d.get("orgaoEntidade",{}).get("razaoSocial") or "PNCP","url":"https://pncp.gov.br/app/editais/"+p,"evidence_url":PNCP+"/orgaos/"+cnpj+"/compras/"+year+"/"+str(int(seq)),"key":"pncp-"+ident.replace("/","-"),"title":d.get("objetoCompra") or ident,"hosts":["pncp.gov.br"],"kind":"pncp"}
+def pncp_extract(c,d,at):
+    if pncp_candidate(d)["key"]!=c["key"]: raise ValueError("identidade diverge")
+    start=local_time(d.get("dataAberturaProposta")); end=local_time(d.get("dataEncerramentoProposta"),True)
+    if d.get("situacaoCompraId")!=1: return None,"review","Situação PNCP não divulgada; conferir ato"
+    if not start or not end or start>=end: return None,"review","Prazo ausente ou conflitante no PNCP"
+    if end<=at: return None,"rejected","Prazo oficial encerrado"
+    if start>at: return None,"review","Inscrição futura; aguardar abertura"
+    title=" ".join((d.get("objetoCompra") or "").split())
+    org=d.get("orgaoEntidade",{}).get("razaoSocial")
+    if not title or not org: return None,"review","Objeto ou órgão ausente"
+    # Do not infer geographic or proponent restrictions from the purchasing unit.
+    row=dict(source_key=c["key"],official_url=c["url"],evidence_url=c["evidence_url"],title=f"{org} — {title[:140]} ({d.get('numeroCompra') or d['numeroControlePNCP']})",institution=org,theme=title[:200],interests=interest(title),resource_type="Compras Públicas",summary=title,eligibility=None,opens_at=start.isoformat(),deadline=end.isoformat(),deadline_precision="date" if len(d["dataEncerramentoProposta"])==10 else "timestamp",status="open",verified_at=at.isoformat(),territorial_scope="unknown")
+    return row,"open",None
+def discover_pncp(src,day):
+    # Public calls/credenciamento. A bounded publication lookback is not full national coverage.
+    partial=False; results={}
+    for mode in [12, 13]:
+        for page in range(1,6):
+            params=urllib.parse.urlencode(dict(dataInicial=(day-dt.timedelta(days=6)).strftime("%Y%m%d"),dataFinal=day.strftime("%Y%m%d"),codigoModalidadeContratacao=mode,pagina=page,tamanhoPagina=50))
+            data=get_json(PNCP+"/contratacoes/publicacao?"+params,["pncp.gov.br"])
+            rows=data.get("data")
+            if not isinstance(rows,list): raise ValueError("lista PNCP inválida")
+            for d in rows:
+                c=pncp_candidate(d);results[c["url"]]=c
+            if page>=int(data.get("totalPaginas",page)): break
+        else: partial=True
+    return list(results.values()),"partial","Janela de publicações de sete dias e modalidades 12/13; não esgota contratos anteriores"+("; paginação limitada" if partial else "")
+def discover_transferegov(src,day):
+    found={}
+    for page in range(1,6):
+        params=urllib.parse.urlencode({"ano_programa":str(day.year),"expiracao_prog_prop_voluntaria":"PROG_NAO_EXPIRADO","pagina":page,"tamanho_da_pagina":100})
+        data=get_json(src["listing"]+"?"+params,src["hosts"])
+        rows=data.get("data")
+        if not isinstance(rows,list):raise ValueError("lista TransfereGov inválida")
+        for d in rows:
+            if d.get("sit_programa")!="DISPONIBILIZADO" or d.get("qualificacao_proposta")!="Proposta Voluntária":continue
+            start=local_time(d.get("dt_prog_ini_receb_prop"));end=local_time(d.get("dt_prog_fim_receb_prop"),True)
+            if not start or not end or not start<=now()<end:continue
+            ident=str(d["id_programa"]);url=src["listing"]+"?id_programa="+encoded(ident)
+            c=found.setdefault(url,{"source":"transferegov","institution":d.get("orgao_executor") or d.get("desc_orgao_sup_programa") or "TransfereGov","key":"transferegov-"+ident,"url":url,"title":d.get("nome_programa",""),"theme":d.get("nome_programa",""),"resource_type":d.get("modalidade_programa"),"interests":interest(d.get("nome_programa","")),"kind":"transferegov","hosts":src["hosts"],"evidence":[]})
+            c["evidence"].append({"source":url,"data":{k:d.get(k) for k in ("cod_programa","nome_programa","descricao","dt_prog_ini_receb_prop","dt_prog_fim_receb_prop","natureza_juridica_programa","uf_programa","chamamento_projeto","qualificacao_proposta")}})
+        if page>=int(data.get("total_pages",page)):break
+    return list(found.values()),"partial","Programas com janela voluntária; módulos de chamamentos e demais anos ainda não cobertos"
+
+def discover_html(src,day):
+    final,txt,links=document(src["listing"],src["hosts"])
+    if not txt.strip(): raise ValueError("índice vazio")
+    found={}
+    for u,label in links:
+        u=u.split("#")[0]
+        if u==final or not host_ok(u,src["hosts"]): continue
+        if not re.search(src["pattern"],u,re.I): continue
+        if re.search(r"resultado|homologa|prestacao.de.contas|noticia|faq|manual",u,re.I): continue
+        found[u]={k:src[k] for k in ("source","institution","hosts")} | {"url":u,"title":label[:250],"kind":"html"}
+    # Generic link crawler is discovery, never proof that the source was exhausted.
+    return list(found.values()),"partial","Índice consultado; seleção heurística, documentos e paginação não exaustivos"
+def expected(row): return {k:row.get(k) for k in FIELDS}
+class Runner:
+    def __init__(self,db=None):
+        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None
+    def rpc(self,name,args):return self.db.call("rpc/"+name,"POST",args)
+    def begin(self,day):
+        # Recover only a running Actions-owned receipt; never adopt the legacy run.
+        rows=self.db.call("ingestion_runs?select=id,source_report,status&status=eq.running&source_report->>runner=eq.github-actions-v1&order=started_at.desc&limit=5")
+        for r in rows:
+            p=r["source_report"]["persistence_v2"]
+            if p["delivery_day"]==str(day):
+                self.run_id=r["id"];self.coverage=p.get("coverage",{})
+                self.items={x["identity"]:{"url":x.get("url"),"source_key":x.get("source_key"),"outcome":x["outcome"],"expected":x.get("declared_expected")} for x in p.get("items",[])}
+                self.items.update(r["source_report"].get("actions_items",{}))
+                return
+        self.run_id=self.rpc("radar_start_ingestion_v2",{"p_mode":"daily","p_delivery_day":str(day)})
+        r=self.db.call("ingestion_runs?select=source_report&id=eq."+self.run_id)[0]
+        self.db.call("ingestion_runs?id=eq."+self.run_id,"PATCH",{"source_report":r["source_report"]|{"runner":"github-actions-v1"}})
+    def checkpoint(self,finish=False):
+        if not self.db:return None
+        result=self.rpc("radar_verify_ingestion_v2",{"p_run_id":self.run_id,"p_items":list(self.items.values()),"p_coverage":self.coverage,"p_finish":finish})
+        print(json.dumps({"receipt":result},ensure_ascii=False),flush=True)
+        if finish:
+            audit=self.db.call("ingestion_runs?select=id,status,completed_at,inserted_count,updated_count&id=eq."+self.run_id)[0]
+            if not audit["completed_at"] or audit["status"]!=result["status"] or audit["inserted_count"]!=result["counts"]["inserted"] or audit["updated_count"]!=result["counts"]["updated"]:raise RuntimeError("Read-back final divergente")
+        return result
+    def submit(self,c,row,decision,reason,evidence):
+        if self.db:
+            # Atomic DB function also persists candidate outcome in the run receipt.
+            item=self.rpc("radar_actions_commit_v1",{"p_run":self.run_id,"p_candidate":c,"p_row":row,"p_decision":decision,"p_reason":reason,"p_evidence":evidence})
+        else:
+            item={"url":c["url"],"source_key":row.get("source_key") if row else None,"outcome":decision,"expected":expected(row) if row else None}
+        self.items[c["url"]]=item
+        if self.db and len(self.items)%10==0:self.checkpoint()
+    def process(self,c):
+        if c["url"] in self.items:return
+        if c["kind"]=="transferegov":
+            self.submit(c,None,"review","Programa identificado pela API; confirmar edital/canal e natureza jurídica/UF",c.get("evidence",[]));return
+        if c["kind"]=="pncp":
+            d=get_json(c["evidence_url"],["pncp.gov.br"])
+            row,decision,reason=pncp_extract(c,d,now())
+            self.submit(c,row,decision,reason,[{"source":c["evidence_url"],"data":d}]);return
+        try:
+            final,txt,used=collect(c)
+            if self.groq is None:self.groq=Groq()
+            x=self.groq.extract(final,txt)
+            x["application_url"]=None
+            row=validate(x,final,txt,now())
+            if c["source"] in ("bid","bid-lab","pnud","anthropic","bfa"):
+                raise ValueError("Elegibilidade brasileira requer verificação específica")
+            if c["source"] in ("facepe","cnpq"):
+                ident=str(x.get("identity",""))
+                match=re.search(r"(?<!\d)(\d{1,3})\s*[/\-]\s*(20\d{2})(?!\d)",ident)
+                if match:row["source_key"]=f"{c['source']}-{int(match.group(1))}-{match.group(2)}"
+                else:raise ValueError("Identidade número/ano não confirmada")
+            row["official_url"]=c["url"]
+            row["evidence_url"]=final["url"]
+            row["deadline_precision"]="timestamp" if row["deadline_precision"]=="datetime" else row["deadline_precision"]
+            self.submit(c,row,"open",None,x["evidence"])
+        except Exception as exc:
+            self.submit(c,None,"review","Validação documental pendente: "+str(exc)[:250],[])
+    def run_source(self,src,day):
+        start=time.monotonic()
+        if src["kind"]=="pncp":
+            candidates,coverage,why=discover_pncp(src,day)
+        elif src["kind"]=="transferegov":
+            candidates,coverage,why=discover_transferegov(src,day)
+        elif src["kind"] in ("directory","discovery_only"):
+            final,txt,links=document(src["listing"],src["hosts"])
+            if not txt.strip():raise ValueError("índice vazio")
+            return {"name":src["institution"],"status":"partial","evidence":final,"limitations":"Diretório consultado; chamadas individuais ainda requerem adaptador dedicado","links":len(links)}
+        else:
+            candidates,coverage,why=discover_html(src,day)
+        if self.db:
+            pending=self.db.call("radar_ingestion_queue?select=candidate,last_seen_at&status=in.(review,pending,validated)&excluded_at=is.null&order=last_seen_at.asc&limit=200")
+            pending=[i["candidate"] for i in pending if i["candidate"].get("source")==src["source"] and i["candidate"].get("kind") in ("pncp","html","transferegov") and host_ok(i["candidate"].get("url",""),src["hosts"])]
+            candidates=list({c["url"]:c for c in pending+candidates}.values())
+        processed=0
+        # Persist every discovered URL; expensive validation is bounded, remaining candidates are durable review.
+        for c in candidates:
+            if c["url"] in self.items:continue
+            if processed>=MAX_CANDIDATES or time.monotonic()-start>450:
+                self.submit(c,None,"review","Validação pendente; limite operacional da fonte",[])
+                continue
+            try:self.process(c)
+            except Exception as err:self.submit(c,None,"review","Falha de consulta: "+str(err)[:220],[])
+            processed+=1
+        return {"name":src["institution"],"status":coverage,"evidence":src["listing"],"candidates":len(candidates),"processed":processed,"limitations":why}
+    def run(self,config,day):
+        if self.db:self.begin(day)
+        for lot in range(1,7):
+            sources=self.coverage.get(str(lot),{}).get("sources",[])
+            tried={i["name"] for i in sources if i.get("status")=="complete"}
+            for src in config[str(lot)]:
+                if src["institution"] in tried:continue
+                try:r=self.run_source(src,day)
+                except Exception as exc:r={"name":src["institution"],"status":"failed","evidence":src["listing"],"limitations":type(exc).__name__+": "+str(exc)[:200]}
+                sources=[i for i in sources if i["name"]!=r["name"]]+[r]
+                self.coverage[str(lot)]={"status":"complete" if len(sources)==len(config[str(lot)]) and all(x["status"]=="complete" for x in sources) else "partial","sources":sources}
+                self.checkpoint()
+        receipt=self.checkpoint(True)
+        return receipt
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));args=p.parse_args()
+    day=now().astimezone(RECIFE).date()
+    db=Store() if args.apply or args.preflight else None
+    if args.preflight:
+        print(json.dumps({"catalog_records":len(db.catalog()),"remaining":db.remaining(),"groq_configured":bool(os.getenv("GROQ_API_KEY"))}))
+        if not os.getenv("GROQ_API_KEY"):raise SystemExit("GROQ_API_KEY ausente")
+        return 0
+    if args.apply and os.getenv("GITHUB_ACTIONS")!="true":raise SystemExit("Modo produção somente no GitHub Actions")
+    if args.apply and args.lot:raise SystemExit("Não executar lote isolado em produção")
+    config=json.loads((ROOT/"ingestion/sources.json").read_text())
+    if args.lot:config={str(i):config[str(i)] if str(i)==args.lot else [] for i in range(1,7)}
+    runner=Runner(db)
+    try:
+        receipt=runner.run(config,day)
+    finally:
+        Path("radar-actions-report.json").write_text(json.dumps({"run_id":runner.run_id,"coverage":runner.coverage,"manifest":list(runner.items.values())},ensure_ascii=False,indent=2))
+    if args.apply:return 0 if receipt and receipt["status"]=="success" else 1
+    return 0 if runner.items else 1
+if __name__=="__main__":sys.exit(main())

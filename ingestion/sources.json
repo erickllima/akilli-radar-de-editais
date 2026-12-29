@@ -243,7 +243,8 @@
       "listing": "https://www.fapesb.ba.gov.br/",
       "pattern": "/[^?#]*(?:edital|chamada|chamamento|programa|selecao|seleção|fomento)[^?#]*",
       "hosts": [
-        "www.fapesb.ba.gov.br"
+        "www.fapesb.ba.gov.br",
+        "www.ba.gov.br"
       ],
       "kind": "html"
     },

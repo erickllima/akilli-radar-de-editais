@@ -139,21 +139,21 @@ def discover_html(src,day):
 def expected(row): return {k:row.get(k) for k in FIELDS}
 class Runner:
     def __init__(self,db=None):
-        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False
+        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False;self.pilot=False
     def rpc(self,name,args):return self.db.call("rpc/"+name,"POST",args)
     def begin(self,day):
         # Recover only a running Actions-owned receipt; never adopt the legacy run.
         rows=self.db.call("ingestion_runs?select=id,source_report,status&status=eq.running&source_report->>runner=eq.github-actions-v1&order=started_at.desc&limit=5")
         for r in rows:
             p=r["source_report"]["persistence_v2"]
-            if p["delivery_day"]==str(day):
+            if p["delivery_day"]==str(day) and p["mode"]==("recovery" if self.pilot else "daily") and r["source_report"].get("run_kind","daily")==("pilot" if self.pilot else "daily"):
                 self.run_id=r["id"];self.coverage=p.get("coverage",{})
                 self.items={x["identity"]:{"url":x.get("url"),"source_key":x.get("source_key"),"outcome":x["outcome"],"expected":x.get("declared_expected")} for x in p.get("items",[])}
                 self.items.update(r["source_report"].get("actions_items",{}))
                 return
-        self.run_id=self.rpc("radar_start_ingestion_v2",{"p_mode":"daily","p_delivery_day":str(day)})
+        self.run_id=self.rpc("radar_start_ingestion_v2",{"p_mode":"recovery" if self.pilot else "daily","p_delivery_day":str(day)})
         r=self.db.call("ingestion_runs?select=source_report&id=eq."+self.run_id)[0]
-        self.db.call("ingestion_runs?id=eq."+self.run_id,"PATCH",{"source_report":r["source_report"]|{"runner":"github-actions-v1"}})
+        self.db.call("ingestion_runs?id=eq."+self.run_id,"PATCH",{"source_report":r["source_report"]|{"runner":"github-actions-v1","run_kind":"pilot" if self.pilot else "daily"}})
     def checkpoint(self,finish=False):
         if not self.db:return None
         result=self.rpc("radar_verify_ingestion_v2",{"p_run_id":self.run_id,"p_items":list(self.items.values()),"p_coverage":self.coverage,"p_finish":finish})
@@ -242,10 +242,43 @@ class Runner:
                 self.checkpoint()
         receipt=self.checkpoint(True)
         return receipt
+def run_persistence_pilot(db,day):
+    """Manual test: revalidate exactly two known existing PNCP records, no new inserts."""
+    expected_keys={"pncp-13676788000100-1-000133-2026","pncp-13701966000106-1-000191-2026"}
+    urls=[PNCP+"/orgaos/13676788000100/compras/2026/133",PNCP+"/orgaos/13701966000106/compras/2026/191"]
+    catalog={r["source_key"]:r for r in db.catalog() if r["source_key"] in expected_keys}
+    if set(catalog)!=expected_keys:raise RuntimeError("Registros-piloto existentes não confirmados; abortado sem escrita")
+    # Verify both from live official API before creating a receipt or writing.
+    validated=[]
+    for url in urls:
+        d=get_json(url,["pncp.gov.br"]);c=pncp_candidate(d)
+        row,decision,reason=pncp_extract(c,d,now())
+        if decision!="open" or c["key"] not in catalog or catalog[c["key"]]["status"]!="open" or catalog[c["key"]]["official_url"]!=c["url"]:
+            raise RuntimeError("Identidade/status de registro-piloto não confirmados; abortado sem escrita")
+        validated.append((c,row,d))
+    runner=Runner(db);runner.pilot=True;runner.begin(day)
+    runner.coverage={"3":{"status":"partial","sources":[{"name":"PNCP","status":"partial","limitations":"Homologação manual limitada a dois registros existentes, não é a coleta diária"}]}}
+    for c,row,d in validated:
+        if c["url"] not in runner.items:runner.submit(c,row,"open",None,[{"source":c["evidence_url"],"data":d}])
+    receipt=runner.checkpoint(True)
+    counts=receipt.get("counts",{})
+    if counts.get("errors",0) or counts.get("unmanifested_queue",0) or counts.get("unmanifested_catalog",0) or counts.get("inserted",0)!=0 or counts.get("updated",0)+counts.get("duplicates",0)!=2:
+        raise RuntimeError("Contagens inesperadas no piloto")
+    readback=db.catalog()
+    for c,row,d in validated:
+        matching=[r for r in readback if r["source_key"]==c["key"]]
+        if len(matching)!=1 or matching[0]["id"]!=catalog[c["key"]]["id"] or matching[0]["status"]!="open" or local_time(matching[0]["deadline"])!=local_time(row["deadline"]):
+            raise RuntimeError("Read-back independente do piloto divergente")
+    print(json.dumps({"pilot_receipt":receipt,"run_id":runner.run_id,"existing_ids":[catalog[k]["id"] for k in sorted(catalog)],"readback":"confirmed","new_insertions":0},ensure_ascii=False),flush=True)
+    return 0
+
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));p.add_argument("--sample",action="store_true");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));p.add_argument("--sample",action="store_true");p.add_argument("--pilot",action="store_true");args=p.parse_args()
     day=now().astimezone(RECIFE).date()
-    db=Store() if args.apply or args.preflight else None
+    db=Store() if args.apply or args.preflight or args.pilot else None
+    if args.pilot:
+        if args.apply or args.sample or args.preflight or args.lot or os.getenv("GITHUB_ACTIONS")!="true":raise SystemExit("Piloto somente via Actions e sem outras opções")
+        return run_persistence_pilot(db,day)
     if args.preflight:
         print(json.dumps({"catalog_records":len(db.catalog()),"remaining":db.remaining(),"groq_configured":bool(os.getenv("GROQ_API_KEY"))}))
         if not os.getenv("GROQ_API_KEY"):raise SystemExit("GROQ_API_KEY ausente")

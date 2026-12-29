@@ -122,9 +122,37 @@ def discover_cnpq(src,day):
     if not found:raise ValueError("CNPq: nenhum link canônico encontrado")
     return list(found.values()),"partial","Páginas de chamadas abertas individualizadas; verificação dos PDFs e retificações"
 
+def discover_fapesp(src,day):
+    """Read only the official All Open Calls panel, not global navigation."""
+    raw,final,mime=request(src["listing"],hosts=src["hosts"])
+    html=raw.decode("utf-8","replace")
+    begin=re.search(r"Abertas\s*\(Todas\)",html,re.I)
+    if not begin:raise ValueError("FAPESP: painel de chamadas abertas não localizado")
+    end=re.search(r"Chamadas\s+Próprias",html[begin.end():],re.I)
+    if not end:raise ValueError("FAPESP: limite do painel não localizado")
+    panel=html[begin.end():begin.end()+end.start()]
+    found={}
+    for block in re.findall(r"<h3\b[^>]*>(.*?)</h3>",panel,re.S|re.I):
+        parsed=parse_html(block)
+        for link,label in parsed.links:
+            u=urllib.parse.urljoin(final,link.strip())
+            parts=urllib.parse.urlsplit(u)
+            if parts.scheme=="http" and parts.hostname in ("fapesp.br","www.fapesp.br"):
+                u=urllib.parse.urlunsplit(("https",parts.netloc,parts.path,parts.query,""))
+            if not host_ok(u,src["hosts"]):continue
+            parts=urllib.parse.urlsplit(u)
+            ident=re.fullmatch(r"/(?:index\.php/)?(\d+)/?",parts.path)
+            if not ident:continue
+            n=ident.group(1); canonical="https://fapesp.br/"+n
+            title=" ".join(label.split())
+            if title:found[canonical]={k:src[k] for k in ("source","institution","hosts")} | {"url":canonical,"title":title,"kind":"html"}
+    if not found:raise ValueError("FAPESP: nenhum edital individual encontrado")
+    return list(found.values()),"partial","Painel de chamadas abertas; cada prazo e elegibilidade requer validação documental, inclusive chamadas contínuas"
+
 def discover_html(src,day):
     if src["source"]=="facepe":return discover_facepe(src,day)
     if src["source"]=="cnpq":return discover_cnpq(src,day)
+    if src["source"]=="fapesp":return discover_fapesp(src,day)
     final,txt,links=document(src["listing"],src["hosts"])
     if not txt.strip(): raise ValueError("índice vazio")
     found={}

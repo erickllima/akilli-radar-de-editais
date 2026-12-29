@@ -1,6 +1,7 @@
 """Persistent daily Radar runner. No writes without --apply. Receipt v2 is authoritative."""
 import argparse, datetime as dt, json, os, re, sys, time, urllib.parse, xml.etree.ElementTree as ET
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 from radar import Store, Groq, document, collect, validate, request, areas, now, host_ok, norm, parse_html
 
@@ -149,6 +150,82 @@ def discover_fapesp(src,day):
     if not found:raise ValueError("FAPESP: nenhum edital individual encontrado")
     return list(found.values()),"partial","Painel de chamadas abertas; cada prazo e elegibilidade requer validação documental, inclusive chamadas contínuas"
 
+def ministry_links(raw, final, main_only=False):
+    html=raw.decode("utf-8","replace")
+    if main_only:
+        m=re.search(r"<main\b[^>]*>(.*?)</main>",html,re.S|re.I)
+        if not m:raise ValueError("Conteúdo principal não localizado")
+        html=m.group(1)
+    result={}
+    for href,label in parse_html(html).links:
+        u=urllib.parse.urlsplit(urllib.parse.urljoin(final,href.strip()))
+        try: valid=u.hostname=="www.gov.br" and u.scheme in ("http","https") and not u.username and not u.password and u.port is None
+        except ValueError:valid=False
+        if not valid:continue
+        url=urllib.parse.urlunsplit(("https","www.gov.br",u.path.rstrip("/"),"",""))
+        title=" ".join(label.split())
+        if title:result[url]=title
+    return list(result.items())
+
+def discover_ministries(src,day):
+    """Discover official ministry directories and their main-content calls (bounded)."""
+    raw,final,_=request(src["listing"],hosts=src["hosts"],retries=2)
+    roots={u:l for u,l in ministry_links(raw,final) if re.fullmatch(r"https://www\.gov\.br/[a-z0-9-]+/pt-br",u) and norm(l).startswith("ministério")}
+    if not roots:raise ValueError("Diretório ministerial sem órgãos")
+    def scan(pair):
+        root,name=pair
+        candidates={};visited=[];errors=[]
+        def read(url,main=False):
+            raw,final,_=request(url,hosts=src["hosts"],retries=1,limit=4_000_000)
+            if not (final.rstrip("/") == root or final.startswith(root+"/")):raise ValueError("Redirecionado para outro órgão")
+            return ministry_links(raw,final,main)
+        def eligible(url,label):
+            if not url.startswith(root+"/"):return False
+            path=norm(urllib.parse.urlsplit(url).path)
+            if re.search(r"perguntas-frequentes|/noticias/|/servidores/|/licitacoes-e-contratos/|encerrad|anos-anteriores|resultado|homologa|anexo|retifica|errata|revoga|suspens|inexigibilidade|prestacao-de-contas|concurso-publico|/@@",path):return False
+            if re.search(r"resultado|homologa|retifica|errata|revoga|suspens|encerrad|anos anteriores|anexo",norm(label)):return False
+            years=[int(y) for y in re.findall(r"(?<!\d)(20\d{2})(?!\d)",path)]
+            if years and max(years)<day.year-1:return False
+            return True
+        def listing(url,label):
+            slug=url.rsplit("/",1)[-1]
+            return bool(re.search(r"^(?:\d+(?:-\d+)*-)?(?:editais(?:-de-chamamento-publico|-e-chamamentos-publicos|-chamamentos-publicos|-abertos|-em-selecao|-\d{4})?|chamamentos-publicos|selecoes-e-chamadas-publicas|inscricoes-abertas|(?:20\d{2}))$",slug,re.I) or norm(label) in ("editais","editais abertos","editais de chamamento público","chamamentos públicos","editais e comunicados","editais memp"))
+        try:
+            available={u:l for u,l in read(root) if eligible(u,l) and listing(u,l)}
+        except Exception as exc:return name,[],[],["Página principal: "+str(exc)[:100]]
+        # Prefer open calls and current year directories; never treat menus as calls.
+        rank=lambda p:(0 if re.search(r"abert|"+str(day.year),p[0]) else 1,len(p[0]),p[0])
+        indexes=sorted(available.items(),key=rank)[:3]
+        if not indexes:return name,[],[],["Índice de chamadas não localizado na página principal"]
+        if len(available)>len(indexes):errors.append(f"{len(available)-len(indexes)} índices adicionais não consultados")
+        seen=set()
+        for depth in (0,1):
+            sub=[]
+            for url,label in indexes:
+                if url in seen:continue
+                seen.add(url)
+                try: links=read(url,True);visited.append(url)
+                except Exception as exc:errors.append(url.rsplit("/",1)[-1]+": "+str(exc)[:100]);continue
+                for u,l in links:
+                    if u==url or not eligible(u,l):continue
+                    if listing(u,l):
+                        if depth==0 and u.startswith(url+"/") and u not in seen:sub.append((u,l))
+                        continue
+                    # Direct individual pages only. Standalone PDFs and status/archives need distinct adapters.
+                    if not u.startswith(url+"/") or ".pdf" in u.lower() or not re.search(r"edital|chamad[ao]|chamamento|seleção|credenciamento",norm(l)):continue
+                    if not re.search(r"edital|chamad[ao]|chamamento|selecao|credenciamento",u.rsplit("/",1)[-1],re.I):continue
+                    candidates[u]={"source":src["source"],"institution":name,"hosts":src["hosts"],"url":u,"title":l[:250],"kind":"html"}
+            indexes=sorted(dict(sub).items(),key=rank)[:2]
+        return name,list(candidates.values()),visited,errors
+    with ThreadPoolExecutor(max_workers=8) as pool:out=list(pool.map(scan,roots.items()))
+    found={c["url"]:c for _,rows,_,_ in out for c in rows}
+    report=[{"name":name,"indexes":idx,"candidates":len(rows),"limitations":errors} for name,rows,idx,errors in out]
+    print(json.dumps({"ministry_coverage":report},ensure_ascii=False),flush=True)
+    contacted=sum(bool(idx) for _,_,idx,_ in out)
+    if not contacted:raise RuntimeError("Nenhum índice ministerial acessível")
+    why=f"{len(roots)} órgãos oficiais; índices consultados em {contacted}; {len(found)} links individuais, demais fontes/arquivos/paginação ainda parciais"
+    return list(found.values()),"partial",why
+
 def discover_html(src,day):
     if src["source"]=="facepe":return discover_facepe(src,day)
     if src["source"]=="cnpq":return discover_cnpq(src,day)
@@ -253,6 +330,9 @@ class Runner:
             candidates,coverage,why=discover_pncp(src,day,self.sample)
         elif src["kind"]=="transferegov":
             candidates,coverage,why=discover_transferegov(src,day,self.sample)
+        elif src["source"]=="ministerios":
+            candidates,coverage,why=discover_ministries(src,day)
+            start=time.monotonic() # Separate bounded discovery from document validation.
         elif src["kind"] in ("directory","discovery_only"):
             final,txt,links=document(src["listing"],src["hosts"])
             if not txt.strip():raise ValueError("índice vazio")

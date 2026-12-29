@@ -65,6 +65,12 @@ class DailyTest(unittest.TestCase):
   with patch("daily.request",return_value=(html.encode(),src["listing"],"text/html")):
    rows,status,_=daily.discover_fapesp(src,dt.date(2026,12,29))
   self.assertEqual([x["url"] for x in rows],["https://fapesp.br/18515"]);self.assertEqual(status,"partial")
+ def test_fapdf_main_content_groups_edital_and_revision_not_result(self):
+  src={"source":"fapdf","institution":"FAPDF","hosts":["www.fap.df.gov.br"],"listing":"https://www.fap.df.gov.br/editais-fapdf-20261"}
+  html='<a href="/documents/d/fap/menu">Edital 99/2026</a><main><a href="/documents/d/fap/main">EDITAL 01/2026 FAPDF</a><a href="/documents/d/fap/errata">1ª Retificação do Edital 01/2026</a><a href="/documents/d/fap/result">Resultado do Edital 01/2026</a><a href="/editais-2023">Editais 2023</a></main>'
+  with patch("daily.request",return_value=(html.encode(),src["listing"],"text/html")):
+   rows,status,_=daily.discover_fapdf(src,dt.date(2026,12,29))
+  self.assertEqual(len(rows),1);self.assertEqual(rows[0]["key"],"fapdf-1-2026");self.assertEqual(rows[0]["required_documents"],["https://www.fap.df.gov.br/documents/d/fap/errata"])
  def test_transferegov_valid_expiration_enums(self):
   src={"source":"transferegov","institution":"TransfereGov","hosts":["example.com"],"listing":"https://example.com/todos-programas"}
   d={"id_programa":100,"nome_programa":"Educação","sit_programa":"DISPONIBILIZADO","qualificacao_proposta":"Proposta Voluntária","dt_prog_ini_receb_prop":"2026-12-01","dt_prog_fim_receb_prop":"2027-01-01"}

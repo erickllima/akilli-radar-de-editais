@@ -61,4 +61,12 @@ class DailyTest(unittest.TestCase):
   self.assertEqual(len(rows),1);self.assertEqual(len(req.call_args_list),3)
   for call in req.call_args_list:self.assertIn("EXPIRACAO_PROG_",call.args[0]);self.assertNotIn("PROG_NAO_EXPIRADO",call.args[0])
   self.assertEqual(rows[0]["url"],"https://example.com/todos-programas?id_programa=100")
+ def test_pncp_empty_modality_keeps_valid_results(self):
+  with patch("daily.get_json",side_effect=[{"data":[self.sample()],"totalPaginas":1},{"data":[],"totalPaginas":0}]) as req:
+   rows,status,_=daily.discover_pncp({},dt.date(2026,12,29),True)
+  self.assertEqual(len(rows),1);self.assertEqual(req.call_args_list[1].args[2],{"data":[],"totalPaginas":0});self.assertEqual(status,"partial")
+ def test_pncp_failure_keeps_other_modality(self):
+  with patch("daily.get_json",side_effect=[{"data":[self.sample()],"totalPaginas":1},ValueError("invalid JSON")]):
+   rows,status,why=daily.discover_pncp({},dt.date(2026,12,29),True)
+  self.assertEqual(len(rows),1);self.assertIn("invalid JSON",why)
 if __name__=="__main__":unittest.main()

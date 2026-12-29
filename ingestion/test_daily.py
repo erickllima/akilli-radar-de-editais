@@ -53,6 +53,12 @@ class DailyTest(unittest.TestCase):
   with patch("daily.document",return_value=(src["listing"],"index",[(u,"Chamada Pública 40/2026"),(u+"?share=true","Chamada"),(u.rsplit("/",1)[0]+"/edital.pdf","Chamada")])):
    rows,status,_=daily.discover_cnpq(src,dt.date(2026,12,29))
   self.assertEqual(len(rows),1);self.assertEqual(rows[0]["key"],"cnpq-40-2026")
+ def test_fapesp_only_open_panel_unique_detail(self):
+  src={"source":"fapesp","institution":"FAPESP","hosts":["fapesp.br"],"listing":"https://fapesp.br/chamadas/"}
+  html='<h3><a href="https://fapesp.br/111">Menu</a></h3><b>Abertas (Todas)</b><h3><a href="https://fapesp.br/18515">PIPE</a></h3><h3><a href="http://www.fapesp.br/18515">PIPE duplicate</a></h3><h3><a href="https://evil.example/44">Fake</a></h3><b>Chamadas Próprias</b><h3><a href="https://fapesp.br/222">Other</a></h3>'
+  with patch("daily.request",return_value=(html.encode(),src["listing"],"text/html")):
+   rows,status,_=daily.discover_fapesp(src,dt.date(2026,12,29))
+  self.assertEqual([x["url"] for x in rows],["https://fapesp.br/18515"]);self.assertEqual(status,"partial")
  def test_transferegov_valid_expiration_enums(self):
   src={"source":"transferegov","institution":"TransfereGov","hosts":["example.com"],"listing":"https://example.com/todos-programas"}
   d={"id_programa":100,"nome_programa":"Educação","sit_programa":"DISPONIBILIZADO","qualificacao_proposta":"Proposta Voluntária","dt_prog_ini_receb_prop":"2026-12-01","dt_prog_fim_receb_prop":"2027-01-01"}

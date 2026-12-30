@@ -355,11 +355,56 @@ def resolve_evidence(items,passages):
 def parse_date(value, precision, closing=False):
     if precision=="date":
         day=dt.date.fromisoformat(value)
-        # Date-only precision is stored at the start of the day, never assumed 23:59.
+        # User-approved Radar default: date-only opening 00:00, closing 23:59.
         return dt.datetime.combine(day,dt.time(23,59) if closing else dt.time(),ZoneInfo("America/Recife"))
     x=dt.datetime.fromisoformat(value.replace("Z","+00:00"))
     if x.tzinfo is None: raise ValueError("Fuso do prazo não confirmado")
     return x
+MONTH_NAMES=("janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro")
+DATE_TOKEN=r"(?:\d{1,2}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*(?:20\d{2}|\d{2})|\d{1,2}\s+de\s+(?:"+"|".join(MONTH_NAMES)+r")\s+de\s+20\d{2}|20\d{2}-\d{2}-\d{2})"
+
+def evidence_date_patterns(value):
+    return [
+        rf"(?<!\d)0?{value.day}\s*[/.-]\s*0?{value.month}\s*[/.-]\s*(?:{value.year}|{value.year%100:02d})(?!\d)",
+        rf"(?<!\d)0?{value.day}\s+de\s+{MONTH_NAMES[value.month-1]}\s+de\s+{value.year}(?!\d)",
+        re.escape(value.isoformat())
+    ]
+
+def parse_pt_date(token):
+    token=" ".join(token.strip().casefold().split())
+    if re.fullmatch(r"20\d{2}-\d{2}-\d{2}",token):
+        return dt.date.fromisoformat(token)
+    words=re.fullmatch(r"(\d{1,2}) de ("+"|".join(MONTH_NAMES)+r") de (20\d{2})",token)
+    if words:return dt.date(int(words[3]),MONTH_NAMES.index(words[2])+1,int(words[1]))
+    nums=re.split(r"\s*[/.-]\s*",token)
+    if len(nums)==3:
+        d,m,y=map(int,nums)
+        return dt.date(y if y>=2000 else 2000+y,m,d)
+    raise ValueError("Data oficial não reconhecida")
+
+def application_date_ranges(text):
+    """Independent conservative check of explicit submission/registration ranges.
+    Do not mistake document publication or project execution for enrollment.
+    A future range is routed to review rather than publishing early.
+    """
+    # A heading and its dates can appear on separate PDF lines.
+    plain=" ".join(text.casefold().split())
+    anchors=r"(?:inscri[cç](?:[õo]es|[ãa]o)(?:\s+das?\s+propostas)?|submiss[aã]o\s+(?:de\s+propostas|de\s+projetos)|recebimento\s+(?:de\s+propostas|de\s+projetos)|per[ií]odo\s+de\s+candidatura)"
+    prefix=anchors+r".{0,140}?"
+    delimit=r"\s*(?:,?\s+às?\s+\d{1,2}(?::\d{2}|h(?:\d{2})?)?)?\s*(?:a|até|e|–|—|-)\s*"
+    full=prefix+r"(?P<start>"+DATE_TOKEN+r")"+delimit+r"(?P<end>"+DATE_TOKEN+r")"
+    short=prefix+r"\bde\s+(?P<start_day>\d{1,2})"+delimit+r"(?P<end>"+DATE_TOKEN+r")"
+    ranges=[]
+    for pattern in (full,short):
+        for m in re.finditer(pattern,plain,re.I):
+            try:
+                end=parse_pt_date(m["end"])
+                start=parse_pt_date(m["start"]) if "start" in m.groupdict() else end.replace(day=int(m["start_day"]))
+            except (TypeError,ValueError):
+                continue
+            ranges.append((start,end))
+    return list(dict.fromkeys(ranges))
+
 def validate(x,candidate,text,at):
     if x.get("decision")!="open": raise ValueError("Não comprovadamente aberto")
     for k in ("title","identity","theme","resource_type","deadline","deadline_precision"):
@@ -379,12 +424,7 @@ def validate(x,candidate,text,at):
     end=parse_date(x["deadline"],x["deadline_precision"],closing=True)
     if end<=at: raise ValueError("Prazo vencido ou data sem horário no dia corrente")
     date=end.date()
-    month=["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"][date.month-1]
-    date_patterns=[
-        rf"(?<!\d)0?{date.day}\s*[/.-]\s*0?{date.month}\s*[/.-]\s*(?:{date.year}|{date.year%100:02d})(?!\d)",
-        rf"(?<!\d)0?{date.day}\s+de\s+{month}\s+de\s+{date.year}(?!\d)",
-        re.escape(date.isoformat())
-    ]
+    date_patterns=evidence_date_patterns(date)
     if not any(re.search(p,q) for p in date_patterns for q in quotes["deadline"]): raise ValueError("Data não encontrada na evidência do prazo: "+x["deadline"])
     if x["deadline_precision"]=="datetime":
         hour=rf"(?<!\d)0?{end.hour}"
@@ -393,8 +433,26 @@ def validate(x,candidate,text,at):
         if end.minute==0:
             patterns.append(hour+r"\s*(?:h|horas?)\b(?!\s*\d)")
         if not any(re.search(p,q) for p in patterns for q in quotes["deadline"]): raise ValueError("Hora não encontrada na evidência: "+x["deadline"])
-    if x.get("opens_at") and parse_date(x["opens_at"],"date" if len(x["opens_at"])==10 else "datetime")>at:
-        raise ValueError("Inscrições futuras")
+    starts=application_date_ranges(text)
+    today=at.astimezone(ZoneInfo("America/Recife")).date()
+    # Source-range evidence must override a model's omitted or erroneous opening date.
+    matching=[(start,end_date) for start,end_date in starts if end_date==date]
+    relevant=matching or starts
+    if any(start>end_date for start,end_date in relevant):
+        raise ValueError("Cronograma de inscrição contraditório; revisão documental")
+    if relevant and all(start>today for start,end_date in relevant):
+        raise ValueError("Inscrições futuras indicadas no cronograma oficial; revisão")
+    opening=None
+    if x.get("opens_at"):
+        opening=parse_date(x["opens_at"],"date" if len(x["opens_at"])==10 else "datetime")
+        if opening>at or opening>=end: raise ValueError("Inscrições futuras ou prazo de abertura incompatível")
+        literal_opening=any(re.search(p,q) for p in evidence_date_patterns(opening.date()) for q in quotes.get("opens_at",[]))
+        abbreviated_range=any((opening.date(),date) in application_date_ranges(q) for q in quotes.get("opens_at",[]))
+        if not literal_opening and not abbreviated_range:
+            raise ValueError("Data de abertura não encontrada na evidência")
+    if starts and opening is not None and len({start for start,end_date in starts if end_date==date})==1:
+        observed=next(start for start,end_date in starts if end_date==date)
+        if opening.date()!=observed:raise ValueError("Data de abertura diverge do cronograma")
     if x.get("national_scope") is True and (x.get("territorial_scope")!="national" or x.get("eligible_states") or x.get("eligible_municipalities")): raise ValueError("Abrangência inconsistente")
     if x.get("territorial_scope")=="national" and x.get("national_scope") is not True: raise ValueError("Abrangência nacional não comprovada")
     if x.get("amount") is not None and (x["amount"]<0 or not x.get("amount_scope")): raise ValueError("Valor sem escopo")

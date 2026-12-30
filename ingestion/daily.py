@@ -537,7 +537,7 @@ class Runner:
         return {"name":src["institution"],"status":coverage,"evidence":src["listing"],"candidates":len(candidates),"processed":processed,"deferred":deferred,"limitations":why+(f"; {deferred} candidatos aguardam validação" if deferred else "")}
     def run(self,config,day):
         if self.db:
-            self.begin(day);self.semantic_until=time.monotonic()+VALIDATION_SECONDS
+            self.begin(day)
         if not self.sample:
             try:
                 self.pap=discover_pap(config)
@@ -558,10 +558,21 @@ class Runner:
                 except Exception as exc:return src["source"],exc
             with ThreadPoolExecutor(max_workers=5) as pool:
                 discoveries=dict(pool.map(read,targets))
+        # Start the validation clock after all discovery attempts. Reserve capacity
+        # for later source groups; unused prior capacity rolls forward.
+        validation_start=time.monotonic()
+        lot_budgets=(.20,.45,.60,.80,.90,1.)
         for lot in range(1,7):
+            if self.db:self.semantic_until=validation_start+VALIDATION_SECONDS*lot_budgets[lot-1]
             sources=self.coverage.get(str(lot),{}).get("sources",[])
             tried={i["name"] for i in sources if i.get("status")=="complete"}
-            for src in config[str(lot)]:
+            group=list(config[str(lot)])
+            # Rotate state foundations and other broad discovery groups to avoid
+            # permanent starvation under the free semantic-validation quota.
+            if self.db and lot>=4 and group:
+                offset=day.toordinal()%len(group)
+                group=group[offset:]+group[:offset]
+            for src in group:
                 if src["institution"] in tried:continue
                 print(json.dumps({"source_start":src["institution"],"lot":lot},ensure_ascii=False),flush=True)
                 try:r=self.run_source(src,day,discoveries.get(src["source"]))

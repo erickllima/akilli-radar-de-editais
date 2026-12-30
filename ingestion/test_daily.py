@@ -153,6 +153,28 @@ class DailyTest(unittest.TestCase):
   with patch.object(r,"process",side_effect=AssertionError("Model should not run")),patch.object(r,"submit") as submit:
    result=r.run_source(src,dt.date(2026,12,29),([c],"partial","index"))
   self.assertEqual(result["deferred"],1);self.assertEqual(result["processed"],0);self.assertEqual(submit.call_args.args[2],"review")
+ def test_validation_budget_reserved_for_later_lots(self):
+  config={str(lot):[{"institution":f"test-{lot}","source":f"s-{lot}","listing":"https://example.com/"}] for lot in range(1,7)}
+  runner=daily.Runner(object());seen=[]
+  def process(src,day,discovery):
+   seen.append((src["source"],runner.semantic_until))
+   return {"name":src["institution"],"status":"partial"}
+  with patch.object(runner,"begin"),patch.object(runner,"checkpoint",return_value={"verified":True}),patch.object(runner,"discover_source",return_value=([],"partial","test")),patch.object(runner,"run_source",side_effect=process),patch("daily.discover_pap",return_value={}),patch("daily.time.monotonic",return_value=1000),patch("daily.VALIDATION_SECONDS",100):
+   runner.run(config,dt.date(2026,12,30))
+  self.assertEqual([r[1] for r in seen],[1020,1045,1060,1080,1090,1100])
+ def test_late_groups_rotate_across_days(self):
+  config={str(lot):[] for lot in range(1,7)}
+  config["4"]=[{"institution":f"test-{n}","source":f"s-{n}","listing":"https://example.com/"} for n in range(3)]
+  orders=[]
+  for dd in (30,31):
+   runner=daily.Runner(object());seen=[]
+   def process(src,day,discovery):
+    seen.append(src["source"])
+    return {"name":src["institution"],"status":"partial"}
+   with patch.object(runner,"begin"),patch.object(runner,"checkpoint",return_value={"verified":True}),patch.object(runner,"discover_source",return_value=([],"partial","test")),patch.object(runner,"run_source",side_effect=process),patch("daily.discover_pap",return_value={}):
+    runner.run(config,dt.date(2026,12,dd))
+   orders.append(seen)
+  self.assertNotEqual(orders[0],orders[1]);self.assertEqual(set(orders[0]),set(orders[1]))
  def test_pilot_blocks_if_catalog_missing(self):
   class DB:
    def catalog(self):return []

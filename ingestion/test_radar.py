@@ -52,6 +52,31 @@ class RadarTests(unittest.TestCase):
         self.assertEqual(refs[0]["quote"],"Pessoas físicas maiores de 18 anos")
         self.assertEqual(issues,[])
         self.assertEqual(grouped_schema(["eligibility"])["required"],["eligibility"])
+    def _open_row(self,text,deadline,opens_at=None):
+        x={"decision":"open","title":"Edital exemplo","identity":"31/2026","theme":"Pesquisa","resource_type":"Chamada pública","deadline":deadline,"deadline_precision":"date","interests":["Pesquisa, ciência e P&D"],"opens_at":opens_at}
+        x["evidence"]=[{"field":k,"quote":text} for k,v in x.items() if v is not None]
+        return x
+    def test_future_range_rejects_model_missing_opening(self):
+        text="Inscrição das propostas (formulário online e envio da documentação obrigatória) em https://inscricao.capes.gov.br De 03 a 31 de maio de 2027, até 17h (horário oficial de Brasília)"
+        from radar import application_date_ranges
+        self.assertIn((dt.date(2027,5,3),dt.date(2027,5,31)),application_date_ranges(text))
+        with self.assertRaisesRegex(ValueError,"Inscrições futuras"):
+            validate(self._open_row(text,"2027-05-31"),{},text,dt.datetime(2026,12,30,tzinfo=dt.timezone.utc))
+    def test_numeric_range_is_parsed(self):
+        from radar import application_date_ranges
+        self.assertEqual(application_date_ranges("Período de inscrições: 08/01/2027 a 12/02/2027"),[(dt.date(2027,1,8),dt.date(2027,2,12))])
+    def test_range_does_not_treat_project_execution_as_opening(self):
+        from radar import application_date_ranges
+        self.assertEqual(application_date_ranges("Execução dos projetos de 03 a 31 de maio de 2027"),[])
+    def test_opening_requires_actual_date_evidence(self):
+        text="Inscrições abertas até 05/02/2027."
+        with self.assertRaisesRegex(ValueError,"Data de abertura"):
+            validate(self._open_row(text,"2027-02-05","2026-12-01"),{},text,dt.datetime(2026,12,30,tzinfo=dt.timezone.utc))
+    def test_matching_current_range_not_rejected_by_later_round(self):
+        text="Inscrição de propostas de 01 a 31 de dezembro de 2026; Inscrição das propostas de 03 a 31 de maio de 2027."
+        c={"institution":"Teste","source":"test","hosts":["example.com"],"url":"https://example.com/edital"}
+        row=validate(self._open_row(text,"2026-12-31"),c,text,dt.datetime(2026,12,30,tzinfo=dt.timezone.utc))
+        self.assertEqual(row["status"],"open")
     def test_delivery_quota(self):
         quota=DeliveryQuota()
         for i in range(15):

@@ -1,4 +1,4 @@
-"""Persistent daily Radar runner. No writes without --apply. Receipt v2 is authoritative."""
+"""Persistent daily Radar runner. Production writes only with --apply; manual trial is a recovery receipt. Receipt v2 is authoritative."""
 import argparse, datetime as dt, json, os, re, sys, time, urllib.parse, xml.etree.ElementTree as ET
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -250,9 +250,16 @@ def dou_edition(src,date,section):
     """Read the public journal's own JSON payload, never execute page scripts."""
     stamp=date.strftime("%d-%m-%Y")
     url=src["listing"]+"?"+urllib.parse.urlencode({"data":stamp,"secao":section})
+    # A valid HTML response can be a shell with no journal payload. Retry the
+    # same public edition using the alternate, locally verified query order.
+    pattern=rb'<script\b(?=[^>]*\bid=[\"\']params[\"\'])(?=[^>]*\btype=[\"\']application/json[\"\'])[^>]*>(.*?)</script>'
     raw,final,_=request(url,hosts=src["hosts"],limit=12_000_000,retries=1)
-    m=re.search(rb'<script\s+id="params"\s+type="application/json"\s*>(.*?)</script>',raw,re.S)
-    if not m:raise ValueError("DOU: payload oficial indisponível")
+    m=re.search(pattern,raw,re.S|re.I)
+    if not m:
+        url=src["listing"]+"?"+urllib.parse.urlencode({"secao":section,"data":stamp})
+        raw,final,_=request(url,hosts=src["hosts"],limit=12_000_000,retries=1)
+        m=re.search(pattern,raw,re.S|re.I)
+    if not m:raise ValueError("DOU: payload oficial indisponível nas duas consultas")
     data=json.loads(m.group(1))
     if data.get("dateUrl")!=stamp or not isinstance(data.get("jsonArray"),list):raise ValueError("DOU: data/lista divergente")
     expected=["DO3"] if section=="do3" else ["DO3E","DO3_EXTRA_A","DO3_EXTRA_B","DO3_EXTRA_C","DO3_EXTRA_D"]
@@ -363,18 +370,23 @@ def discover_html(src,day):
     if src["source"]=="cnpq":return discover_cnpq(src,day)
     if src["source"]=="fapesp":return discover_fapesp(src,day)
     if src["source"]=="fapdf":return discover_fapdf(src,day)
-    final,txt,links=document(src["listing"],src["hosts"])
+    fallback=False
+    try:final,txt,links=document(src["listing"],src["hosts"])
+    except Exception:
+        if src["source"]!="fapesq":raise
+        final,txt,links=document("https://fapesq.rpp.br/editais/2026/editais-2026",src["hosts"]);fallback=True
     if not txt.strip(): raise ValueError("índice vazio")
     found={}
     for u,label in links:
         u=u.split("#")[0]
         if u==final or not host_ok(u,src["hosts"]): continue
-        if not re.search(src["pattern"],u,re.I): continue
+        if not re.search(src["pattern"],u,re.I) and not (src["source"]=="fapesq" and fallback and re.search(r"/editais/2026/(?:edital-no-|(?:\d+a-)?chamada-transnacional-)[^/?#]+$",u,re.I)): continue
+        if norm(label) in {"editais","chamadas","chamadas abertas","programas","programas de apoio","fomento","seleções","chamamentos públicos","ver todos","acesse aqui","saiba mais"} and not re.search(r"\.pdf(?:/view)?$",u,re.I):continue
         if re.search(r"resultado|homologa|prestacao.de.contas|noticia|faq|manual",u,re.I): continue
         if src["source"]=="fapesq" and re.search(r"resultado|homologa|recurso|classifica|habilita|contrata|anexo",label,re.I):continue
         found[u]={k:src[k] for k in ("source","institution","hosts")} | {"url":u,"title":label[:250],"kind":"html"}
     # Generic link crawler is discovery, never proof that the source was exhausted.
-    return list(found.values()),"partial","Índice consultado; seleção heurística, documentos e paginação não exaustivos"
+    return list(found.values()),"partial","Índice consultado; seleção heurística, documentos e paginação não exaustivos"+("; índice alternativo oficial FAPESQ" if fallback else "")
 PAP_FEED="https://pap.mcti.gov.br/api/editais.rss"
 def discover_pap(config):
     """Supplemental official MCTI index; never publish based on RSS metadata."""
@@ -399,21 +411,23 @@ def discover_pap(config):
 def expected(row): return {k:row.get(k) for k in FIELDS}
 class Runner:
     def __init__(self,db=None):
-        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False;self.pilot=False;self.pap={};self.pap_error=None;self.semantic_until=None
+        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False;self.pilot=False;self.trial=False;self.pap={};self.pap_error=None;self.semantic_until=None
     def rpc(self,name,args):return self.db.call("rpc/"+name,"POST",args)
+    def run_kind(self):return "trial" if self.trial else "pilot" if self.pilot else "daily"
+    def receipt_mode(self):return "daily" if self.run_kind()=="daily" else "recovery"
     def begin(self,day):
         # Recover only a running Actions-owned receipt; never adopt the legacy run.
         rows=self.db.call("ingestion_runs?select=id,source_report,status&status=eq.running&source_report->>runner=eq.github-actions-v1&order=started_at.desc&limit=5")
         for r in rows:
             p=r["source_report"]["persistence_v2"]
-            if p["delivery_day"]==str(day) and p["mode"]==("recovery" if self.pilot else "daily") and r["source_report"].get("run_kind","daily")==("pilot" if self.pilot else "daily"):
+            if p["delivery_day"]==str(day) and p["mode"]==self.receipt_mode() and r["source_report"].get("run_kind","daily")==self.run_kind():
                 self.run_id=r["id"];self.coverage=p.get("coverage",{})
                 self.items={x["identity"]:{"url":x.get("url"),"source_key":x.get("source_key"),"outcome":x["outcome"],"expected":x.get("declared_expected")} for x in p.get("items",[])}
                 self.items.update(r["source_report"].get("actions_items",{}))
                 return
-        self.run_id=self.rpc("radar_start_ingestion_v2",{"p_mode":"recovery" if self.pilot else "daily","p_delivery_day":str(day)})
+        self.run_id=self.rpc("radar_start_ingestion_v2",{"p_mode":self.receipt_mode(),"p_delivery_day":str(day)})
         r=self.db.call("ingestion_runs?select=source_report&id=eq."+self.run_id)[0]
-        self.db.call("ingestion_runs?id=eq."+self.run_id,"PATCH",{"source_report":r["source_report"]|{"runner":"github-actions-v1","run_kind":"pilot" if self.pilot else "daily"}})
+        self.db.call("ingestion_runs?id=eq."+self.run_id,"PATCH",{"source_report":r["source_report"]|{"runner":"github-actions-v1","run_kind":self.run_kind()}})
     def checkpoint(self,finish=False):
         if not self.db:return None
         result=self.rpc("radar_verify_ingestion_v2",{"p_run_id":self.run_id,"p_items":list(self.items.values()),"p_coverage":self.coverage,"p_finish":finish})
@@ -615,12 +629,14 @@ def run_persistence_pilot(db,day):
     return 0
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));p.add_argument("--sample",action="store_true");p.add_argument("--pilot",action="store_true");p.add_argument("--coverage",action="store_true");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--apply",action="store_true");p.add_argument("--preflight",action="store_true");p.add_argument("--lot",choices=list("123456"));p.add_argument("--sample",action="store_true");p.add_argument("--pilot",action="store_true");p.add_argument("--coverage",action="store_true");p.add_argument("--trial",action="store_true");args=p.parse_args()
     day=now().astimezone(RECIFE).date()
+    if args.trial and (args.apply or args.preflight or args.pilot or args.sample or args.coverage or args.lot or os.getenv("GITHUB_ACTIONS")!="true"):
+        raise SystemExit("Teste ponta a ponta somente via Actions, sem outra opção")
     if args.coverage:
         if args.apply or args.preflight or args.pilot or args.sample or args.lot:raise SystemExit("Cobertura somente sem escrita e sem opções adicionais")
         return run_coverage(json.loads((ROOT/"ingestion/sources.json").read_text()),day)
-    db=Store() if args.apply or args.preflight or args.pilot else None
+    db=Store() if args.apply or args.preflight or args.pilot or args.trial else None
     if args.pilot:
         if args.apply or args.sample or args.preflight or args.lot or os.getenv("GITHUB_ACTIONS")!="true":raise SystemExit("Piloto somente via Actions e sem outras opções")
         return run_persistence_pilot(db,day)
@@ -634,13 +650,15 @@ def main():
     config=json.loads((ROOT/"ingestion/sources.json").read_text())
     if args.lot:config={str(i):config[str(i)] if str(i)==args.lot else [] for i in range(1,7)}
     if args.sample:config={str(i):[src for src in config[str(i)] if src["source"] in ("facepe","cnpq","pncp","transferegov")] for i in range(1,7)}
-    runner=Runner(db);runner.sample=args.sample
+    runner=Runner(db);runner.sample=args.sample;runner.trial=args.trial
     try:
         receipt=runner.run(config,day)
     finally:
-        Path("radar-actions-report.json").write_text(json.dumps({"run_id":runner.run_id,"coverage":runner.coverage,"manifest":list(runner.items.values())},ensure_ascii=False,indent=2))
+        Path("radar-actions-report.json").write_text(json.dumps({"run_id":runner.run_id,"run_kind":runner.run_kind(),"coverage":runner.coverage,"manifest":list(runner.items.values())},ensure_ascii=False,indent=2))
     if args.sample:
         print(json.dumps({"sample_counts":{k:sum(x["outcome"]==k for x in runner.items.values()) for k in ("open","review","rejected")},"coverage":runner.coverage,"manifest":list(runner.items.values())},ensure_ascii=False))
-    if args.apply:return 0 if receipt and receipt["status"]=="success" else 1
+    if args.trial:
+        print(json.dumps({"trial_receipt":receipt,"production_gate_unchanged":True},ensure_ascii=False),flush=True)
+    if args.apply or args.trial:return 0 if receipt and receipt["verified"] and receipt["status"]=="success" else 1
     return 0 if runner.items else 1
 if __name__=="__main__":sys.exit(main())

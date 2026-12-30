@@ -159,4 +159,32 @@ class DailyTest(unittest.TestCase):
    def call(self,*args,**kwargs):raise AssertionError("No write allowed")
   with self.assertRaisesRegex(RuntimeError,"abortado sem escrita"):
    daily.run_persistence_pilot(DB(),dt.date(2026,12,29))
+ def test_trial_separate_receipt_and_resume(self):
+  class DB:
+   def __init__(self):self.payload=None
+   def call(self,path,method="GET",payload=None):
+    if path.startswith("ingestion_runs?select=id"):return [{"id":"pilot","source_report":{"run_kind":"pilot","persistence_v2":{"delivery_day":"2026-12-29","mode":"recovery"}}},{"id":"daily","source_report":{"run_kind":"daily","persistence_v2":{"delivery_day":"2026-12-29","mode":"daily"}}}]
+    if path.startswith("rpc/"):self.payload=payload;return "trial"
+    if path.startswith("ingestion_runs?select=source_report"):return [{"source_report":{"persistence_v2":{}}}]
+    return []
+  db=DB();r=daily.Runner(db);r.trial=True;r.begin(dt.date(2026,12,29))
+  self.assertEqual(r.run_kind(),"trial");self.assertEqual(r.run_id,"trial");self.assertEqual(db.payload["p_mode"],"recovery")
+ def test_trial_refuses_local_or_mixed_options(self):
+  for argv in (["daily.py","--trial"],["daily.py","--trial","--apply"],["daily.py","--trial","--coverage"]):
+   with patch("sys.argv",argv),patch.dict("os.environ",{"GITHUB_ACTIONS":"false"}),patch("daily.Store",side_effect=AssertionError("No database access")):
+    with self.assertRaises(SystemExit):daily.main()
+ def test_dou_retries_shell_and_validates_payload(self):
+  import json
+  src={"listing":"https://www.in.gov.br/leiturajornal","hosts":["www.in.gov.br"]}
+  day=dt.date(2026,12,29);data={"dateUrl":"29-12-2026","section":"DO3","jsonArray":[]}
+  raw=("<script type='application/json' id='params'>"+json.dumps(data)+"</script>").encode()
+  with patch("daily.request",side_effect=[(b"<html></html>",src["listing"],"text/html"),(raw,src["listing"],"text/html")]) as req:
+   rows,count,url=daily.dou_edition(src,day,"do3")
+  self.assertEqual(count,0);self.assertEqual(len(req.call_args_list),2);self.assertIn("secao=do3&data=",url)
+ def test_fapesq_official_alternate_index(self):
+  src={"source":"fapesq","institution":"FAPESQ","hosts":["fapesq.rpp.br"],"listing":"https://fapesq.rpp.br/editais/editais-2026","pattern":r"/editais/editais-2026/[^?#]+\.pdf$"}
+  url="https://fapesq.rpp.br/editais/2026/edital-no-72-2026-selecao"
+  with patch("daily.document",side_effect=[RuntimeError("connection"),("https://fapesq.rpp.br/editais/2026/editais-2026","Editais",[(url,"Edital 72/2026"),("https://fapesq.rpp.br/editais/2026/editais-2026","Editais")])]):
+   rows,status,why=daily.discover_html(src,dt.date(2026,12,29))
+  self.assertEqual([r["url"] for r in rows],[url]);self.assertIn("alternativo",why);self.assertEqual(status,"partial")
 if __name__=="__main__":unittest.main()

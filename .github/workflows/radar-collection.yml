@@ -7,7 +7,7 @@ on:
       mode:
         description: 'Teste sem escrita ou coleta persistente (produção)'
         type: choice
-        options: [preflight, sample, coverage, pilot, collect]
+        options: [preflight, sample, coverage, pilot, trial, collect]
         default: preflight
   schedule:
     - cron: '0 10 * * *'
@@ -58,6 +58,13 @@ jobs:
       - name: Persistence pilot (existing records only)
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'pilot'
         run: python ingestion/daily.py --pilot
+      - name: End-to-end trial (recovery receipt, real writes, daily quota)
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'trial'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y poppler-utils
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+          python ingestion/daily.py --trial
       - name: Collect and verify
         if: (github.event_name == 'schedule' || inputs.mode == 'collect') && vars.RADAR_ACTIONS_ENABLED == 'true'
         run: |

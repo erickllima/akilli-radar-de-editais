@@ -77,6 +77,29 @@ class RadarTests(unittest.TestCase):
         c={"institution":"Teste","source":"test","hosts":["example.com"],"url":"https://example.com/edital"}
         row=validate(self._open_row(text,"2026-12-31"),c,text,dt.datetime(2026,12,30,tzinfo=dt.timezone.utc))
         self.assertEqual(row["status"],"open")
+    def test_facepe_42_submit_deadline_not_form_date(self):
+        text="Lançamento do Edital (página eletrônica da FACEPE e DOE-PE) 30/12/2026 Disponibilização do formulário eletrônico (Sistema AgilFAP) 15/01/2027 Limite para submissão eletrônica das propostas (Sistema AgilFAP) 17/04/2027 Divulgação dos resultados nas páginas da FACEPE e DOE-PE A partir de 21/06/2026"
+        with self.assertRaisesRegex(ValueError,"Prazo final diverge"):
+            validate(self._open_row(text,"2027-01-15","2026-12-30"),{"source":"facepe"},text,dt.datetime(2026,12,31,tzinfo=dt.timezone.utc))
+        with self.assertRaisesRegex(ValueError,"Inscrições futuras"):
+            validate(self._open_row(text,"2027-04-17","2026-12-30"),{"source":"facepe"},text,dt.datetime(2026,12,31,tzinfo=dt.timezone.utc))
+        with self.assertRaisesRegex(ValueError,"resultado anterior"):
+            validate(self._open_row(text,"2027-04-17","2027-01-15"),{"source":"facepe"},text,dt.datetime(2027,1,16,tzinfo=dt.timezone.utc))
+    def test_facepe_41_explicit_local_hour_missing_offset(self):
+        text="Lançamento do Edital 30/12/2026 Limite para submissão eletrônica das propostas 31/01/2027 (até 23:59h) Prazo para atualização do cadastro no AgilFAP 28/02/2027"
+        c={"institution":"FACEPE","source":"facepe","hosts":["facepe.br"],"url":"https://facepe.br/edital"}
+        x=self._open_row(text,"2027-01-31T23:59:00","2026-12-30")
+        x["deadline_precision"]="datetime"
+        row=validate(x,c,text,dt.datetime(2026,12,31,tzinfo=dt.timezone.utc))
+        self.assertEqual(row["deadline"],"2027-01-31T23:59:00-03:00")
+    def test_explicit_opening_distinguished_from_publication(self):
+        text="Lançamento do Edital 30/12/2026 Disponibilização do formulário eletrônico 05/01/2027 Limite para submissão de propostas 31/01/2027."
+        with self.assertRaisesRegex(ValueError,"Data de abertura diverge"):
+            validate(self._open_row(text,"2027-01-31","2026-12-30"),{},text,dt.datetime(2027,1,6,tzinfo=dt.timezone.utc))
+    def test_ambiguous_explicit_closing_dates_requires_review(self):
+        text="Limite para submissão de propostas 31/01/2027. Limite para submissão de propostas 15/02/2027."
+        with self.assertRaisesRegex(ValueError,"Prazo final diverge"):
+            validate(self._open_row(text,"2027-01-31"),{},text,dt.datetime(2026,12,31,tzinfo=dt.timezone.utc))
     def test_delivery_quota(self):
         quota=DeliveryQuota()
         for i in range(15):
@@ -113,3 +136,4 @@ class RadarTests(unittest.TestCase):
         self.assertEqual(p.links,[("/edital","Edital  01")])
         self.assertNotIn("ignore",p.parts)
 if __name__=="__main__": unittest.main()
+

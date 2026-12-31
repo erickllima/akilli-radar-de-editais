@@ -8,6 +8,11 @@ class DailyTest(unittest.TestCase):
  def test_pncp_identity(self):
   d=self.sample();c=daily.pncp_candidate(d);row,decision,_=daily.pncp_extract(c,d,self.when())
   self.assertEqual(decision,"open");self.assertEqual(row["source_key"],"pncp-18307447000173-1-000063-2026");self.assertEqual(row["resource_type"],"Compras Públicas");self.assertEqual(row["interests"],["Saúde e biotecnologia"]);self.assertIsNone(row["eligibility"])
+ def test_marketing_interest(self):
+  self.assertIn("Comunicação e audiovisual",daily.interest("Contratação de empresa de marketing promocional e comunicação institucional"))
+ def test_pncp_exploratory_notice_review(self):
+  d=self.sample();d["objetoCompra"]="Aviso de Procura de Imóvel. Procedimento de natureza exclusivamente prospectiva e exploratória, sem obrigação de contratar."
+  self.assertEqual(daily.pncp_extract(daily.pncp_candidate(d),d,self.when())[1],"review")
  def test_missing_expiry(self):
   d=self.sample();d["dataEncerramentoProposta"]=None
   self.assertEqual(daily.pncp_extract(daily.pncp_candidate(d),d,self.when())[1],"review")
@@ -71,6 +76,24 @@ class DailyTest(unittest.TestCase):
   with patch("daily.request",return_value=(html.encode(),src["listing"],"text/html")):
    rows,status,_=daily.discover_fapdf(src,dt.date(2026,12,29))
   self.assertEqual(len(rows),1);self.assertEqual(rows[0]["key"],"fapdf-1-2026");self.assertEqual(rows[0]["required_documents"],["https://www.fap.df.gov.br/documents/d/fap/errata"])
+ def tg_row(self):
+  return {"id_programa":100,"cod_programa":"20260001","nome_programa":"Apoio à educação","orgao_executor":"Ministério","sit_programa":"DISPONIBILIZADO","qualificacao_proposta":"Proposta Voluntária","dt_prog_ini_receb_prop":"2026-12-01","dt_prog_fim_receb_prop":"2027-01-01","modalidade_programa":"CONVENIO","descricao":"Fomento à educação","natureza_juridica_programa":"Administração Pública Municipal","uf_programa":"PE"}
+ def tg_candidate(self):return {"key":"transferegov-100","url":daily.TRANSFERE_PROGRAM_URL+"?id_programa=100","source":"transferegov"}
+ def test_transferegov_publish_exact_program_no_edital_link(self):
+  c=self.tg_candidate()
+  row,decision,_=daily.transferegov_extract(c,[self.tg_row()],self.when())
+  self.assertEqual(decision,"open");self.assertEqual(row["official_url"],"");self.assertEqual(row["evidence_url"],c["url"])
+  self.assertEqual(row["eligible_states"],["PE"]);self.assertEqual(row["proponent_types"],["public"]);self.assertEqual(row["deadline"],"2027-01-01T23:59:00-03:00")
+ def test_transferegov_detail_pagination(self):
+  c=self.tg_candidate();r=self.tg_row();r2=r|{"uf_programa":"AL"}
+  with patch("daily.get_json",side_effect=[{"data":[r],"total_pages":2,"total_items":2},{"data":[r2],"total_pages":2,"total_items":2}]):
+   self.assertEqual(daily.transferegov_detail(c),[r,r2])
+ def test_transferegov_non_cartesian_review(self):
+  r=self.tg_row();r2=r|{"uf_programa":"AL","natureza_juridica_programa":"Entidade privada sem fins lucrativos"}
+  self.assertEqual(daily.transferegov_extract(self.tg_candidate(),[r,r2],self.when())[1],"review")
+ def test_transferegov_alias_evidence_url(self):
+  c=self.tg_candidate()
+  self.assertEqual(len(daily.catalog_matches(c,[{"source_key":"manual:x","official_url":"","evidence_url":c["url"]}])),1)
  def test_transferegov_valid_expiration_enums(self):
   src={"source":"transferegov","institution":"TransfereGov","hosts":["example.com"],"listing":"https://example.com/todos-programas"}
   d={"id_programa":100,"nome_programa":"Educação","sit_programa":"DISPONIBILIZADO","qualificacao_proposta":"Proposta Voluntária","dt_prog_ini_receb_prop":"2026-12-01","dt_prog_fim_receb_prop":"2027-01-01"}

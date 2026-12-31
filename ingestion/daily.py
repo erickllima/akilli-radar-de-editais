@@ -3,7 +3,7 @@ import argparse, datetime as dt, json, os, re, sys, time, urllib.parse, xml.etre
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
-from radar import Store, Groq, document, collect, validate, request, areas, now, host_ok, norm, parse_html
+from radar import Store, Groq, document, collect, validate, request, areas, now, host_ok, norm, parse_html, UFS
 
 ROOT=Path(__file__).resolve().parents[1]
 RECIFE=ZoneInfo("America/Recife")
@@ -24,7 +24,7 @@ def local_time(value,end=False):
     return x.replace(tzinfo=RECIFE) if x.tzinfo is None else x
 def interest(title):
     t=norm(title)
-    tests=[("Saúde e biotecnologia",r"saúde|médic|medicamento|hospital|odontol"),("Agro, alimentos e GeoTech",r"agricultura|aliment|agro|rural"),("Educação",r"educa|escol|ensino|formaç"),("Cultura e economia criativa",r"cultur|artist|música|teatro|artes"),("IA, dados e automação",r"inteligência artificial|automação|ciência de dados"),("Software e SaaS",r"software|sistema informatizado|desenvolvimento de sistemas"),("Meio ambiente e clima",r"clima|ambient|reciclagem|saneamento|resíduos"),("Impacto social e inclusão",r"social|acessibilidade|inclus"),("Mobilidade e cidades",r"mobilidade|transporte|urban"),("Energia e indústria",r"energia|industrial|indústria"),("Pesquisa, ciência e P&D",r"pesquisa|científic|ciência"),("Startups e empreendedorismo",r"startup|empreendedor|incubação|aceleração"),("Esporte",r"esport"),("Turismo",r"turismo")]
+    tests=[("Saúde e biotecnologia",r"saúde|médic|medicamento|hospital|odontol"),("Agro, alimentos e GeoTech",r"agricultura|aliment|agro|rural"),("Educação",r"educa|escol|ensino|formaç"),("Cultura e economia criativa",r"cultur|artist|música|teatro|artes"),("Comunicação e audiovisual",r"marketing|comunica[cç][aã]o|publicidade|audiovisual|pe[cç]as promocionais|m[ií]dia"),("IA, dados e automação",r"inteligência artificial|automação|ciência de dados"),("Software e SaaS",r"software|sistema informatizado|desenvolvimento de sistemas"),("Meio ambiente e clima",r"clima|ambient|reciclagem|saneamento|resíduos"),("Impacto social e inclusão",r"social|acessibilidade|inclus"),("Mobilidade e cidades",r"mobilidade|transporte|urban"),("Energia e indústria",r"energia|industrial|indústria"),("Pesquisa, ciência e P&D",r"pesquisa|científic|ciência"),("Startups e empreendedorismo",r"startup|empreendedor|incubação|aceleração"),("Esporte",r"esport"),("Turismo",r"turismo")]
     return [x for x,p in tests if re.search(p,t) and x in areas()][:3] or ["Outros"]
 def pncp_candidate(d):
     ident=str(d.get("numeroControlePNCP",""))
@@ -43,6 +43,8 @@ def pncp_extract(c,d,at):
     title=" ".join((d.get("objetoCompra") or "").split())
     org=d.get("orgaoEntidade",{}).get("razaoSocial")
     if not title or not org: return None,"review","Objeto ou órgão ausente"
+    if re.search(r"natureza exclusivamente prospectiva|procedimento exclusivamente prospectivo|sem obriga[cç][aã]o de contratar",norm(title)):
+        return None,"review","Consulta exploratória/preparatória; contratação não confirmada"
     # Do not infer geographic or proponent restrictions from the purchasing unit.
     row=dict(source_key=c["key"],official_url=c["url"],evidence_url=c["evidence_url"],title=f"{org} — {title[:140]} ({d.get('numeroCompra') or d['numeroControlePNCP']})",institution=org,theme=title[:200],interests=interest(title),resource_type="Compras Públicas",summary=title,eligibility=None,opens_at=start.isoformat(),deadline=end.isoformat(),deadline_precision="date" if len(d["dataEncerramentoProposta"])==10 else "timestamp",status="open",verified_at=at.isoformat(),territorial_scope="unknown")
     return row,"open",None
@@ -87,6 +89,58 @@ def discover_transferegov(src,day,sample=False):
         else:capped=True
     if not successful_pages:raise RuntimeError("; ".join(errors) or "Nenhuma página TransfereGov consultada")
     return list(found.values()),"partial",f"Consulta em {successful_pages} páginas de proposta voluntária; outros módulos pendentes"+("; paginação limitada" if capped else "")+("; falhas: "+"; ".join(errors) if errors else "")
+
+TRANSFERE_PROGRAM_URL="https://api-publica.transferegov.gestao.gov.br/discricionarias/todos-programas"
+def transferegov_detail(c):
+    ident=re.fullmatch(r"transferegov-(\d+)",c.get("key",""))
+    if not ident or c["url"]!=TRANSFERE_PROGRAM_URL+"?id_programa="+ident[1]:
+        raise ValueError("Identidade TransfereGov incompatível")
+    rows=[];total=None;pages=None
+    for page in range(1,21):
+        query=urllib.parse.urlencode({"id_programa":ident[1],"pagina":page,"tamanho_da_pagina":100})
+        d=get_json(TRANSFERE_PROGRAM_URL+"?"+query,["api-publica.transferegov.gestao.gov.br"])
+        if not isinstance(d.get("data"),list) or "total_pages" not in d or "total_items" not in d:
+            raise ValueError("Paginação oficial do programa não confirmada")
+        if pages is None:pages=int(d["total_pages"]);total=int(d["total_items"])
+        if pages!=int(d["total_pages"]) or total!=int(d["total_items"]):
+            raise ValueError("Programa alterado durante a consulta")
+        if pages>20:raise ValueError("Programa com paginação extensa; revisar natureza jurídica/UF")
+        rows.extend(d["data"])
+        if page>=pages:break
+    if len(rows)!=total or not rows or any(str(x.get("id_programa"))!=ident[1] for x in rows):
+        raise ValueError("Detalhe de programa incompleto ou identidade divergente")
+    return rows
+def transferegov_extract(c,rows,at):
+    fields=("cod_programa","nome_programa","orgao_executor","desc_orgao_sup_programa","sit_programa","qualificacao_proposta","dt_prog_ini_receb_prop","dt_prog_fim_receb_prop","modalidade_programa","descricao","observacao","criterios_de_selecao","chamamento_projeto")
+    if not rows:return None,"review","Detalhe oficial vazio"
+    d=rows[0]
+    if any(str(x.get("id_programa"))!=c["key"].removeprefix("transferegov-") or any(x.get(k)!=d.get(k) for k in fields) for x in rows):
+        return None,"review","Linhas do programa apresentam dados divergentes"
+    if d.get("sit_programa")!="DISPONIBILIZADO" or d.get("qualificacao_proposta")!="Proposta Voluntária":
+        return None,"review","Recebimento de proposta voluntária não confirmado"
+    start=local_time(d.get("dt_prog_ini_receb_prop"));end=local_time(d.get("dt_prog_fim_receb_prop"),True)
+    if not start or not end or start>=end:return None,"review","Prazo de recebimento não indicado ou conflitante"
+    if end<=at:return None,"rejected","Prazo de recebimento de propostas encerrado"
+    if start>at:return None,"review","Abertura futura"
+    name=d.get("nome_programa");org=d.get("orgao_executor") or d.get("desc_orgao_sup_programa")
+    modal={"CONVENIO":"Convênio","TERMO DE FOMENTO":"Termo de Fomento","TERMO DE COLABORACAO":"Termo de Colaboração","CONTRATO DE REPASSE":"Contrato de Repasse","TERMO DE COMPROMISSO":"Termo de Compromisso"}
+    resource=modal.get(norm(d.get("modalidade_programa") or "").upper().replace("Ê","E").replace("Ç","C").replace("Ã","A"))
+    if not name or not org or not resource or not d.get("descricao"):return None,"review","Objeto, órgão ou modalidade não confirmados"
+    public={"administração pública municipal","administração pública estadual ou do distrito federal","administração pública federal","empresa pública/sociedade de economia mista","consórcio público","administração pública estadual"}
+    osc={"entidade privada sem fins lucrativos","organização da sociedade civil"}
+    pairs={(x.get("uf_programa"),x.get("natureza_juridica_programa")) for x in rows}
+    if any(uf not in UFS or not nature or norm(nature) not in public|osc for uf,nature in pairs):
+        return None,"review","Natureza jurídica ou UF não mapeada com segurança"
+    states=sorted({uf for uf,_ in pairs});natures=sorted({nature for _,nature in pairs})
+    # Independent filters cannot represent differing state-by-nature rules.
+    # Route such cases to admin rather than widening access accidentally.
+    if len(pairs)!=len(states)*len(natures):
+        return None,"review","Naturezas jurídicas distintas por UF; elegibilidade exige revisão"
+    types=sorted({"public" if norm(n) in public else "osc" for n in natures})
+    eligibility="Proposta voluntária. Naturezas jurídicas habilitadas: "+", ".join(natures)+". UFs: "+", ".join(states)+". Consulte os critérios oficiais."
+    extras=" ".join(str(d.get(k) or "").strip() for k in ("observacao","criterios_de_selecao")).strip()
+    row=dict(source_key=c["key"],official_url="",evidence_url=c["url"],title=name+" – "+str(d.get("cod_programa")),institution=org,theme=name,resource_type=resource,interests=interest(name+" "+d["descricao"]),summary=d["descricao"],eligibility=eligibility,extra_requirements=extras or None,proponent_types=types,eligible_states=states,geography=", ".join(states),territorial_scope="state" if len(states)==1 else "regional",national_scope=False,opens_at=start.isoformat(),deadline=end.isoformat(),deadline_precision="date" if len(d["dt_prog_fim_receb_prop"])==10 else "timestamp",status="open",verified_at=at.isoformat())
+    return row,"open",None
 
 def discover_facepe(src,day):
     """One official grouped card per edital; erratas belong to the parent."""
@@ -424,7 +478,7 @@ def catalog_matches(c,catalog):
     if alias:
         num,year=alias.groups()
         keys.add(f"cnpq-embrapii-{num}-{year}")
-    return [r for r in catalog if (r.get("source_key") in keys or r.get("official_url")==c["url"])]
+    return [r for r in catalog if (r.get("source_key") in keys or r.get("official_url")==c["url"] or (c.get("source")=="transferegov" and r.get("evidence_url")==c["url"]))]
 
 def prioritize_candidates(fresh,pending,catalog):
     # New official listings outrank a backlog that must not starve publication.
@@ -482,7 +536,9 @@ class Runner:
         if personnel_only(c.get("title")) and c["kind"]=="html":
             self.submit(c,None,"rejected","Título oficial identifica seleção de pessoal, fora do escopo de fomento",[]);return
         if c["kind"]=="transferegov":
-            self.submit(c,None,"review","Programa identificado pela API; confirmar edital/canal e natureza jurídica/UF",c.get("evidence",[]));return
+            rows=transferegov_detail(c)
+            row,decision,reason=transferegov_extract(c,rows,now())
+            self.submit(c,row,decision,reason,[{"source":c["url"],"data":{k:v for k,v in d.items() if k!="programas_propostas"}} for d in rows]);return
         if c["kind"]=="pncp":
             d=get_json(c["evidence_url"],["pncp.gov.br"])
             row,decision,reason=pncp_extract(c,d,now())

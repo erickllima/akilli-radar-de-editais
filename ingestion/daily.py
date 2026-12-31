@@ -408,10 +408,43 @@ def discover_pap(config):
         if not title:continue
         found.setdefault(src["source"],{})[url]={k:src[k] for k in ("source","institution","hosts")} | {"url":url,"title":title,"kind":"html"}
     return {k:list(v.values()) for k,v in found.items()}
+def personnel_only(title):
+    # Never filter research fellowships, startup teams, or broad calls on generic
+    # words like "seleção". Only explicit ordinary staffing in the official title.
+    t=norm(title or "")
+    if re.search(r"bolsa|bolsista|pesquisa|projeto|startup|inovação|empreendedor",t):
+        return False
+    return bool(re.search(r"(?:contratação|contratacao|admissão|admissao|recrutamento)\s+(?:temporári[ao]s?\s+)?(?:de\s+)?(?:professor(?:es)?|docentes?|servidores?|funcionários?|empregados?|pessoal)\b|concurso\s+público\s+(?:para|de)\s+(?:provimento|cargo)",t))
+
+def catalog_matches(c,catalog):
+    key=c.get("key")
+    # Explicit aliases used previously for the SAME CNPq call number and year.
+    alias=re.fullmatch(r"cnpq-(\d+)-(20\d{2})",key or "")
+    keys={key} if key else set()
+    if alias:
+        num,year=alias.groups()
+        keys.add(f"cnpq-embrapii-{num}-{year}")
+    return [r for r in catalog if (r.get("source_key") in keys or r.get("official_url")==c["url"])]
+
+def prioritize_candidates(fresh,pending,catalog):
+    # New official listings outrank a backlog that must not starve publication.
+    # Preserve old pending candidates and official fresh metadata at the same URL.
+    new_urls={c["url"] for c in fresh}
+    pending_urls={c["url"] for c in pending}
+    combined={c["url"]:c for c in pending+fresh}
+    def rank(c):
+        known=bool(catalog_matches(c,catalog))
+        fresh_url=c["url"] in new_urls
+        seen=c["url"] in pending_urls
+        identity=re.search(r"-(\d+)-(20\d{2})$",c.get("key") or "")
+        year,num=(int(identity[2]),int(identity[1])) if identity else (0,0)
+        return (known,not fresh_url,seen,-year,-num)
+    return sorted(combined.values(),key=rank)
+
 def expected(row): return {k:row.get(k) for k in FIELDS}
 class Runner:
     def __init__(self,db=None):
-        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False;self.pilot=False;self.trial=False;self.pap={};self.pap_error=None;self.semantic_until=None
+        self.db=db; self.groq=None; self.items={};self.coverage={};self.run_id=None;self.sample=False;self.pilot=False;self.trial=False;self.pap={};self.pap_error=None;self.semantic_until=None;self.catalog_cache=None
     def rpc(self,name,args):return self.db.call("rpc/"+name,"POST",args)
     def run_kind(self):return "trial" if self.trial else "pilot" if self.pilot else "daily"
     def receipt_mode(self):return "daily" if self.run_kind()=="daily" else "recovery"
@@ -446,6 +479,8 @@ class Runner:
         if self.db and len(self.items)%10==0:self.checkpoint()
     def process(self,c):
         if c["url"] in self.items:return
+        if personnel_only(c.get("title")) and c["kind"]=="html":
+            self.submit(c,None,"rejected","Título oficial identifica seleção de pessoal, fora do escopo de fomento",[]);return
         if c["kind"]=="transferegov":
             self.submit(c,None,"review","Programa identificado pela API; confirmar edital/canal e natureza jurídica/UF",c.get("evidence",[]));return
         if c["kind"]=="pncp":
@@ -479,6 +514,11 @@ class Runner:
                 card=c.get("sebrae_card_deadline")
                 if card and dt.date.fromisoformat(row["deadline"][:10])!=dt.datetime.strptime(card,"%d/%m/%Y").date():
                     raise ValueError("Sebrae: ficha e índice com prazos divergentes")
+            matches=catalog_matches(c,self.catalog_cache or [])
+            if len(matches)>1:
+                raise ValueError("Mais de uma identidade existente para o edital; conciliação administrativa necessária")
+            if len(matches)==1 and c.get("key") and matches[0]["source_key"]!=row["source_key"]:
+                row["source_key"]=matches[0]["source_key"]
             row["official_url"]=c["url"]
             row["evidence_url"]=final["url"]
             row["deadline_precision"]="timestamp" if row["deadline_precision"]=="datetime" else row["deadline_precision"]
@@ -510,13 +550,17 @@ class Runner:
             if self.pap_error:why+="; RSS complementar indisponível"
         return candidates,coverage,why
     def run_source(self,src,day,discovery=None):
-        if isinstance(discovery,Exception):raise discovery
-        candidates,coverage,why=discovery if discovery is not None else self.discover_source(src,day)
+        if isinstance(discovery,Exception):
+            # The source remains failed. Independently revalidate durable candidates.
+            candidates,coverage,why=[],"failed",type(discovery).__name__+": "+str(discovery)[:200]
+        else:
+            candidates,coverage,why=discovery if discovery is not None else self.discover_source(src,day)
         start=time.monotonic()
         if self.db:
+            if self.catalog_cache is None:self.catalog_cache=self.db.catalog()
             pending=self.db.call("radar_ingestion_queue?select=candidate,last_seen_at&status=in.(review,pending,validated)&excluded_at=is.null&candidate->>source=eq."+encoded(src["source"])+"&order=last_seen_at.asc&limit=200")
             pending=[i["candidate"] for i in pending if i["candidate"].get("source")==src["source"] and i["candidate"].get("kind") in ("pncp","html","transferegov") and host_ok(i["candidate"].get("url",""),src["hosts"])]
-            candidates=list({c["url"]:c for c in pending+candidates}.values())
+            candidates=prioritize_candidates(candidates,pending,self.catalog_cache)
         if src["source"]=="dou":candidates.sort(key=lambda c:bool(c.get("dou_notice_only")))
         if src["source"]=="sebrae-startups":candidates.sort(key=lambda c:bool(c.get("sebrae_non_call")))
         if self.sample:candidates=candidates[:2]
@@ -524,10 +568,10 @@ class Runner:
         # Persist every discovered URL; expensive validation is bounded, remaining candidates are durable review.
         for c in candidates:
             if c["url"] in self.items:continue
-            if c.get("dou_notice_only") or c.get("sebrae_non_call"):
+            if c.get("dou_notice_only") or c.get("sebrae_non_call") or (c["kind"]=="html" and personnel_only(c.get("title"))):
                 self.process(c);continue
             semantic=c["kind"]=="html"
-            limit=MAX_SEMANTIC_PER_SOURCE if semantic and self.db else MAX_CANDIDATES
+            limit=(max(4,MAX_SEMANTIC_PER_SOURCE) if src["source"] in ("facepe","cnpq","fapesp","finep","sebrae-startups") else MAX_SEMANTIC_PER_SOURCE) if semantic and self.db else MAX_CANDIDATES
             if processed>=limit or time.monotonic()-start>450 or (semantic and self.semantic_until is not None and time.monotonic()>=self.semantic_until):
                 self.submit(c,None,"review","Validação pendente; limite operacional da fonte ou da janela diária",c.get("evidence",[]));deferred+=1
                 continue
@@ -673,3 +717,4 @@ def main():
     if args.apply or args.trial:return 0 if receipt and receipt["verified"] and receipt["status"]=="success" else 1
     return 0 if runner.items else 1
 if __name__=="__main__":sys.exit(main())
+

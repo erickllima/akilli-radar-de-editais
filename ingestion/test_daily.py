@@ -147,6 +147,7 @@ class DailyTest(unittest.TestCase):
  def test_semantic_budget_defers_candidate_without_model(self):
   class DB:
    def call(self,*args,**kwargs):return []
+   def catalog(self):return []
   src={"source":"test","institution":"Test","hosts":["example.com"],"listing":"https://example.com/"}
   c={"source":"test","kind":"html","institution":"Test","url":"https://example.com/edital-1","title":"Edital 1","hosts":["example.com"]}
   r=daily.Runner(DB());r.semantic_until=0
@@ -209,4 +210,36 @@ class DailyTest(unittest.TestCase):
   with patch("daily.document",side_effect=[RuntimeError("connection"),("https://fapesq.rpp.br/editais/2026/editais-2026","Editais",[(url,"Edital 72/2026"),("https://fapesq.rpp.br/editais/2026/editais-2026","Editais")])]):
    rows,status,why=daily.discover_html(src,dt.date(2026,12,29))
   self.assertEqual([r["url"] for r in rows],[url]);self.assertIn("alternativo",why);self.assertEqual(status,"partial")
+ def test_fresh_facepe_calls_precede_backlog_and_known(self):
+  def c(num):return {"url":f"https://facepe.br/{num}.pdf","key":f"facepe-{num}-2026","kind":"html","source":"facepe"}
+  known=[{"source_key":"facepe-40-2026","official_url":c(40)["url"]}]
+  ordered=daily.prioritize_candidates([c(40),c(41),c(42)], [c(39),c(40)],known)
+  self.assertEqual([x["key"] for x in ordered],["facepe-42-2026","facepe-41-2026","facepe-39-2026","facepe-40-2026"])
+ def test_personnel_filter_only_explicit_job_not_funding(self):
+  self.assertTrue(daily.personnel_only("Edital 059/2026 - Contratação de professores"))
+  self.assertTrue(daily.personnel_only("Concurso público para provimento de cargos"))
+  for title in ["Programa de Bolsas de Fixação de Pesquisadores","Seleção de pesquisadores","Apoio a projetos de inovação","Contratação de professores bolsistas"]:
+   self.assertFalse(daily.personnel_only(title))
+  r=daily.Runner();c={"url":"https://example.com/059.pdf","kind":"html","title":"Contratação de professores"}
+  with patch("daily.collect",side_effect=AssertionError("Não deve validar seleção de pessoal")):
+   r.process(c)
+  self.assertEqual(r.items[c["url"]]["outcome"],"rejected")
+ def test_cnpq_alias_guard(self):
+  c={"url":"https://www.gov.br/cnpq/39","key":"cnpq-39-2026"}
+  prior={"source_key":"cnpq-embrapii-39-2026","official_url":"https://www.gov.br/cnpq/abertas"}
+  self.assertEqual(daily.catalog_matches(c,[prior]),[prior])
+  same={"source_key":"cnpq-39-2026","official_url":c["url"]}
+  self.assertEqual(len(daily.catalog_matches(c,[prior,same])),2)
+ def test_failed_discovery_still_revalidates_pending_but_remains_failed(self):
+  src={"source":"test","institution":"Test","hosts":["example.com"],"listing":"https://example.com/"}
+  c={"url":"https://example.com/edital-1","kind":"html","source":"test","title":"Edital 1"}
+  class DB:
+   def catalog(self):return []
+   def call(self,*args,**kwargs):return [{"candidate":c}]
+  r=daily.Runner(DB())
+  with patch.object(r,"process") as process:
+   result=r.run_source(src,dt.date(2026,12,31),RuntimeError("timeout"))
+  self.assertEqual(result["status"],"failed");self.assertEqual(result["processed"],1)
+  process.assert_called_once_with(c)
 if __name__=="__main__":unittest.main()
+

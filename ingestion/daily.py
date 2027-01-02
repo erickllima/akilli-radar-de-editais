@@ -480,19 +480,25 @@ def catalog_matches(c,catalog):
         keys.add(f"cnpq-embrapii-{num}-{year}")
     return [r for r in catalog if (r.get("source_key") in keys or r.get("official_url")==c["url"] or (c.get("source")=="transferegov" and r.get("evidence_url")==c["url"]))]
 
+DEFERRED_REASON="Validação pendente; limite operacional da fonte ou da janela diária"
+
 def prioritize_candidates(fresh,pending,catalog):
-    # New official listings outrank a backlog that must not starve publication.
-    # Preserve old pending candidates and official fresh metadata at the same URL.
-    new_urls={c["url"] for c in fresh}
-    pending_urls={c["url"] for c in pending}
-    combined={c["url"]:c for c in pending+fresh}
+    # First process unknown candidates from the durable queue that have not had
+    # a real validation attempt. Discovery/deferral is not a validation attempt.
+    # Then fresh unknowns, then previously attempted unknowns (oldest attempt
+    # first), and finally catalog identities. Preserve fresh official metadata.
+    pending_by_url={c["url"]:c for c in pending}
+    combined=dict(pending_by_url)
+    for c in fresh:
+        combined[c["url"]]=pending_by_url.get(c["url"],{})|c
     def rank(c):
         known=bool(catalog_matches(c,catalog))
-        fresh_url=c["url"] in new_urls
-        seen=c["url"] in pending_urls
+        queued=c["url"] in pending_by_url
+        attempted=c.get("validation_attempt_at")
+        tier=0 if queued and not attempted else 1 if not queued else 2
         identity=re.search(r"-(\d+)-(20\d{2})$",c.get("key") or "")
         year,num=(int(identity[2]),int(identity[1])) if identity else (0,0)
-        return (known,not fresh_url,seen,-year,-num)
+        return (known,tier,attempted or c.get("queue_first_seen_at") or "",-year,-num,c["url"])
     return sorted(combined.values(),key=rank)
 
 def expected(row): return {k:row.get(k) for k in FIELDS}
@@ -612,15 +618,28 @@ class Runner:
         else:
             candidates,coverage,why=discovery if discovery is not None else self.discover_source(src,day)
         start=time.monotonic()
+        pending_meta={}
         if self.db:
             if self.catalog_cache is None:self.catalog_cache=self.db.catalog()
-            pending=self.db.call("radar_ingestion_queue?select=candidate,last_seen_at&status=in.(review,pending,validated)&excluded_at=is.null&candidate->>source=eq."+encoded(src["source"])+"&order=last_seen_at.asc&limit=200")
-            pending=[i["candidate"] for i in pending if i["candidate"].get("source")==src["source"] and i["candidate"].get("kind") in ("pncp","html","transferegov") and host_ok(i["candidate"].get("url",""),src["hosts"])]
+            rows=self.db.call("radar_ingestion_queue?select=candidate,reason,first_seen_at,last_seen_at&status=in.(review,pending,validated)&excluded_at=is.null&candidate->>source=eq."+encoded(src["source"])+"&order=candidate->>validation_attempt_at.asc.nullsfirst,first_seen_at.asc,url.asc&limit=1000")
+            pending=[]
+            for i in rows:
+                c=dict(i["candidate"])
+                if c.get("source")!=src["source"] or c.get("kind") not in ("pncp","html","transferegov") or not host_ok(c.get("url",""),src["hosts"]):continue
+                # Migrate attempted legacy items in memory; preserve their
+                # last genuine outcome when deferred again. A legacy limit
+                # marker indicates unattempted unless a timestamp is present.
+                if i.get("first_seen_at"):c["queue_first_seen_at"]=i["first_seen_at"]
+                reason=i.get("reason")
+                if not c.get("validation_attempt_at") and reason and reason!=DEFERRED_REASON and "Janela diária de validação semântica encerrada" not in reason:
+                    c["validation_attempt_at"]=i.get("last_seen_at")
+                pending_meta[c["url"]]=i
+                pending.append(c)
             candidates=prioritize_candidates(candidates,pending,self.catalog_cache)
         if src["source"]=="dou":candidates.sort(key=lambda c:bool(c.get("dou_notice_only")))
         if src["source"]=="sebrae-startups":candidates.sort(key=lambda c:bool(c.get("sebrae_non_call")))
         if self.sample:candidates=candidates[:2]
-        processed=0;deferred=0
+        processed=0;deferred=0;queue_processed=0
         # Persist every discovered URL; expensive validation is bounded, remaining candidates are durable review.
         for c in candidates:
             if c["url"] in self.items:continue
@@ -628,13 +647,21 @@ class Runner:
                 self.process(c);continue
             semantic=c["kind"]=="html"
             limit=(max(4,MAX_SEMANTIC_PER_SOURCE) if src["source"] in ("facepe","cnpq","fapesp","finep","sebrae-startups") else MAX_SEMANTIC_PER_SOURCE) if semantic and self.db else MAX_CANDIDATES
+            if self.db and pending_meta:
+                # Bounded extra capacity for the backlog; semantic clock,
+                # token budget and atomic daily publication cap still apply.
+                limit=max(limit,6 if src["source"] in ("facepe","cnpq","fapesp","finep","sebrae-startups") else 4) if semantic else max(limit,20)
             if processed>=limit or time.monotonic()-start>450 or (semantic and self.semantic_until is not None and time.monotonic()>=self.semantic_until):
-                self.submit(c,None,"review","Validação pendente; limite operacional da fonte ou da janela diária",c.get("evidence",[]));deferred+=1
+                prior=pending_meta.get(c["url"],{})
+                reason=prior.get("reason") if c.get("validation_attempt_at") else None
+                self.submit(c,None,"review",reason or DEFERRED_REASON,c.get("evidence",[]));deferred+=1
                 continue
+            if self.db and c["url"] in pending_meta:queue_processed+=1
+            if self.db:c=c|{"validation_attempt_at":now().isoformat()}
             try:self.process(c)
             except Exception as err:self.submit(c,None,"review","Falha de consulta: "+str(err)[:220],[])
             processed+=1
-        return {"name":src["institution"],"status":coverage,"evidence":src["listing"],"candidates":len(candidates),"processed":processed,"deferred":deferred,"limitations":why+(f"; {deferred} candidatos aguardam validação" if deferred else "")}
+        return {"name":src["institution"],"status":coverage,"evidence":src["listing"],"candidates":len(candidates),"processed":processed,"queue_processed":queue_processed,"deferred":deferred,"limitations":why+(f"; {deferred} candidatos aguardam validação" if deferred else "")}
     def run(self,config,day):
         if self.db:
             self.begin(day)

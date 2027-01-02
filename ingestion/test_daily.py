@@ -233,11 +233,11 @@ class DailyTest(unittest.TestCase):
   with patch("daily.document",side_effect=[RuntimeError("connection"),("https://fapesq.rpp.br/editais/2026/editais-2026","Editais",[(url,"Edital 72/2026"),("https://fapesq.rpp.br/editais/2026/editais-2026","Editais")])]):
    rows,status,why=daily.discover_html(src,dt.date(2026,12,29))
   self.assertEqual([r["url"] for r in rows],[url]);self.assertIn("alternativo",why);self.assertEqual(status,"partial")
- def test_fresh_facepe_calls_precede_backlog_and_known(self):
+ def test_pending_facepe_calls_precede_fresh_and_known(self):
   def c(num):return {"url":f"https://facepe.br/{num}.pdf","key":f"facepe-{num}-2026","kind":"html","source":"facepe"}
   known=[{"source_key":"facepe-40-2026","official_url":c(40)["url"]}]
   ordered=daily.prioritize_candidates([c(40),c(41),c(42)], [c(39),c(40)],known)
-  self.assertEqual([x["key"] for x in ordered],["facepe-42-2026","facepe-41-2026","facepe-39-2026","facepe-40-2026"])
+  self.assertEqual([x["key"] for x in ordered],["facepe-39-2026","facepe-42-2026","facepe-41-2026","facepe-40-2026"])
  def test_personnel_filter_only_explicit_job_not_funding(self):
   self.assertTrue(daily.personnel_only("Edital 059/2026 - Contratação de professores"))
   self.assertTrue(daily.personnel_only("Concurso público para provimento de cargos"))
@@ -263,6 +263,30 @@ class DailyTest(unittest.TestCase):
   with patch.object(r,"process") as process:
    result=r.run_source(src,dt.date(2026,12,31),RuntimeError("timeout"))
   self.assertEqual(result["status"],"failed");self.assertEqual(result["processed"],1)
-  process.assert_called_once_with(c)
+  process.assert_called_once()
+  self.assertEqual(process.call_args.args[0]["url"],c["url"])
+  self.assertIn("validation_attempt_at",process.call_args.args[0])
+ def test_queue_rotation_preserves_real_attempt_and_fresh_metadata(self):
+  def c(n):return {"url":f"https://example.com/{n}","kind":"html","source":"test","institution":"Test","title":str(n)}
+  src={"source":"test","institution":"Test","hosts":["example.com"],"listing":"https://example.com/"}
+  rows=[{"candidate":c(n),"reason":daily.DEFERRED_REASON,"first_seen_at":f"2026-12-{n+20:02d}"} for n in range(1,6)]
+  rows.append({"candidate":c(0)|{"validation_attempt_at":"2026-12-30T00:00:00+00:00"},"reason":"Não comprovado"})
+  class DB:
+   def call(self,*args,**kwargs):return rows
+   def catalog(self):return []
+  r=daily.Runner(DB())
+  with patch.object(r,"process") as process,patch.object(r,"submit") as submit:
+   result=r.run_source(src,dt.date(2027,1,2),([c(1)|{"title":"fresh title"},c(6)],"partial","index"))
+  self.assertEqual(result["queue_processed"],4)
+  self.assertEqual([x.args[0]["url"] for x in process.call_args_list],[c(i)["url"] for i in range(1,5)])
+  self.assertEqual(process.call_args_list[0].args[0]["title"],"fresh title")
+  self.assertTrue(all("validation_attempt_at" in x.args[0] for x in process.call_args_list))
+  prior=[x for x in submit.call_args_list if x.args[0]["url"]==c(0)["url"]][0]
+  self.assertEqual(prior.args[3],"Não comprovado")
+  self.assertEqual(prior.args[0]["validation_attempt_at"],"2026-12-30T00:00:00+00:00")
+ def test_queue_sort_never_attempted_before_retries(self):
+  def c(n):return {"url":f"https://example.com/{n}","kind":"html","source":"test","title":str(n)}
+  pending=[c(1)|{"validation_attempt_at":"2026-12-31"},c(2)|{"validation_attempt_at":"2026-12-30"},c(3)]
+  self.assertEqual([x["url"] for x in daily.prioritize_candidates([c(1),c(4)],pending,[])],[c(i)["url"] for i in [3,4,2,1]])
 if __name__=="__main__":unittest.main()
 
